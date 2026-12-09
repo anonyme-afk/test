@@ -2,7 +2,7 @@
 
 Date: 2026-12-08.
 Scope: functional and UX testing of the Toish core and the iOS app sources.
-Verdict: **the core is tested and passing (144 tests); the SwiftUI layer is
+Verdict: **the core is tested and passing (158 tests); the SwiftUI layer is
 type-checked by the Swift parser but has never been built with Xcode or run on
 a device or simulator, because this host has no Xcode.**
 
@@ -166,9 +166,9 @@ All five are covered by regression tests so they cannot come back silently.
 
 | Metric | Value |
 | --- | --- |
-| Test functions | 144 |
-| Result | **144 passed, 0 failed** |
-| Files under test | 48 Swift files (core, CLI, app, tests), 8,946 lines |
+| Test functions | 158 |
+| Result | **158 passed, 0 failed** |
+| Files under test | 52 Swift files (core, CLI, app, tests), 9,632 lines |
 | Commands implemented | 53 |
 | Structure checker | 48 files checked, 0 problems |
 
@@ -238,7 +238,7 @@ interaction, because no simulator is available on this host.
 
 ## 8. Honest overall assessment
 
-The engine is in good shape: 144 tests pass, a 49-command journey runs
+The engine is in good shape: 158 tests pass, a 49-command journey runs
 correctly, and the five bugs this pass found are fixed and pinned by tests.
 The credential path is sound by construction (secrets only by Keychain
 reference, and redacted from the transcript before it is written).

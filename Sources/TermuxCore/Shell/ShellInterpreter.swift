@@ -104,6 +104,9 @@ public final class ShellContext {
     public var requestedExit: Int32?
     /// Polled by long-running commands. Nil means "never cancelled".
     public var cancellation: CancellationFlag?
+    /// Cooperative job table for `&`, `jobs`, `fg`, `bg`, `wait`.
+    /// Nil in plain interpreter use, where backgrounding is not tracked.
+    public weak var jobTable: JobTable?
 
     /// True when the user asked the running command to stop.
     public var isCancelled: Bool { cancellation?.isCancelled ?? false }
@@ -210,6 +213,7 @@ public final class CommandRegistry {
     public static func standard() -> CommandRegistry {
         let registry = CommandRegistry()
         Builtins.install(into: registry)
+        JobControlCommands.install(into: registry)
         return registry
     }
 }
@@ -257,11 +261,13 @@ public struct ShellInterpreter {
         guard !pipeline.commands.isEmpty else { return 0 }
 
         if pipeline.background {
-            // The integrated shell has no process table: a background stage
-            // runs detached from the prompt and writes to the session log so
-            // the user can read it afterwards. The remote backend runs a real
-            // background job instead.
+            // No process table exists, so a background job is the command run
+            // on a utility queue with its own cancellation flag, registered in
+            // the session's job table so `jobs`, `fg`, `bg` and `wait` see it.
+            // Output goes to the session log (through the captured context's
+            // io), which is what the terminal shows after the prompt returns.
             let command = pipeline.commands[0]
+            let name = command.words.joined(separator: " ")
             let captured = ShellContext(
                 filesystem: context.filesystem,
                 environment: context.env,
@@ -269,9 +275,21 @@ public struct ShellInterpreter {
                 commandRegistry: context.commandRegistry,
                 session: context.session
             )
-            context.session?.note("background: \(command.words.joined(separator: " "))")
-            DispatchQueue.global(qos: .utility).async {
-                _ = self.runSingle(command, input: "", in: captured)
+            captured.cancellation = CancellationFlag()
+            captured.jobTable = context.jobTable
+
+            if let table = context.jobTable {
+                let job = table.start(named: name)
+                context.io.stdout("[\(job.id)] \(name)\n")
+                DispatchQueue.global(qos: .utility).async { [weak table] in
+                    let status = self.runSingle(command, input: "", in: captured)
+                    table?.finish(job, status: status)
+                }
+            } else {
+                context.session?.note("background: \(name)")
+                DispatchQueue.global(qos: .utility).async {
+                    _ = self.runSingle(command, input: "", in: captured)
+                }
             }
             return 0
         }

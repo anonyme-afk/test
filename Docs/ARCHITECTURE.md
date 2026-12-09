@@ -100,7 +100,7 @@ Needs replacement:
         │ Interpreter    │◄────────────── backends ─────────────┘
         │ Session        │        ┌──────────┬──────────┬─────────────┐
         │ FileSystem     │        │ builtin  │  wasm    │  remote     │
-        │ 53 commands    │        │ in-proc  │ WasmKit  │ SSH         │
+        │ 57 commands    │        │ in-proc  │ WasmKit  │ SSH         │
         └───────┬────────┘        └──────────┴──────────┴─────────────┘
                 │
         ┌───────▼────────┐
@@ -169,7 +169,7 @@ real process tree exists and `tmux`/`screen` can hold the session.
 | Phase | Deliverable | State |
 | --- | --- | --- |
 | 1 | Research, licence audit, architecture | Done |
-| 2 | Portable core: tokenizer, parser, interpreter, VFS, 53 commands | **Done, tested** |
+| 2 | Portable core: tokenizer, parser, interpreter, VFS, 57 commands | **Done, tested** |
 | 3 | Profile system: model, validation, import/export, launcher | **Done, tested** |
 | 4 | SwiftUI app: 6 sections, terminal, file manager, editor | **Done, not yet compiled on a Mac** |
 | 5 | SwiftTerm rendering + real PTY-less emulation of cursor addressing | Next |
@@ -185,7 +185,7 @@ target needs Xcode, so CI is the place that proves it builds.
 
 These are the experiments that would move confidence most, in order:
 
-1. Build `TermuxCore` with `swift build` and run 144 unit and end-to-end tests. Proves the
+1. Build `TermuxCore` with `swift build` and run 158 unit and end-to-end tests. Proves the
    shell behaves.
 2. Open the package in Xcode, add an iOS app target, build for the simulator.
    Proves the SwiftUI layer compiles.

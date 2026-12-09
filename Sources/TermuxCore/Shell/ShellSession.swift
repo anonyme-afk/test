@@ -36,6 +36,9 @@ public final class ShellSession: Identifiable {
     /// at its next checkpoint. It is reset automatically at the start of every
     /// `run`, so a cancelled command does not poison the next one.
     public let cancellation = CancellationFlag()
+    /// Cooperative job table: `cmd &` registers here, and `jobs`, `fg`, `bg`,
+    /// `wait` read it. It exists for the lifetime of the session.
+    public let jobs = JobTable()
     public private(set) var history: [String] = []
     public private(set) var transcript: [TranscriptEntry] = []
     public var profileID: UUID?
@@ -51,7 +54,7 @@ public final class ShellSession: Identifiable {
     public let transcriptLimit: Int
 
     private let interpreter = ShellInterpreter()
-    private let registry: CommandRegistry
+    let registry: CommandRegistry
 
     /// The listener of the run that is in progress, so a nested `run` (from
     /// `source` or `eval`) reports to the outer caller instead of dropping its
@@ -174,6 +177,7 @@ public final class ShellSession: Identifiable {
             session: self
         )
         context.cancellation = cancellation
+        context.jobTable = jobs
 
         let code = interpreter.execute(script, in: context)
         env["PWD"] = filesystem.currentDirectory

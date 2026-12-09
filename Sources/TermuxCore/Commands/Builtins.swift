@@ -35,6 +35,7 @@ public enum Builtins {
         for command in System.all { registry.register(command) }
         for command in ShellControl.all { registry.register(command) }
         for command in Network.all { registry.register(command) }
+        AptCommands.install(into: registry)
         registry.alias("dir", to: "ls")
         registry.alias("copy", to: "cp")
         registry.alias("del", to: "rm")

@@ -63,12 +63,13 @@ The engine is real, not a mock, and it is tested:
 
 - A POSIX-like shell: `|`, `>`, `>>`, `<`, `&&`, `||`, `;`, `&`, `$VAR`,
   `${VAR}`, `$?`, `~`, single quotes, double quotes, aliases.
-- **53 commands**, grouped:
+- **57 commands**, grouped:
   - files: `ls cat cp mv rm mkdir touch stat find du tree pwd cd`
   - text: `echo printf wc head tail grep sed sort uniq cut tr rev tee nl base64`
   - system: `uname whoami date env export unset history clear help type which
     sleep true false seq yes`
-  - control: `alias unalias source eval exit set`
+  - control: `alias unalias source eval exit set jobs fg bg wait`
+  - package: `apt`
   - network: `http ping ipconfig`
 - A sandboxed filesystem that refuses to leave its root.
 - A session model with history, transcript, working directory, environment and
@@ -85,17 +86,23 @@ The engine is real, not a mock, and it is tested:
 
 ## What does not work, and is not claimed
 
-- **No `fork`, no real PTY, no job control.** `Ctrl-Z`, `fg`, `bg` do not exist
-  here. iOS gives no process tree.
-- **No `apt`, no package installation, no downloaded binaries, no compiler that
-  produces native code.**
+- **No `fork`, no real PTY.** iOS gives no process tree. Job control exists as
+  its honest equivalent: `cmd &` registers a cooperative job (`jobs`, `fg`,
+  `bg`, `wait`), but a foreground command cannot be frozen mid-run — to stop
+  it, Ctrl-Z / Stop cancels it cooperatively at the next pipeline checkpoint.
+- **`apt` installs script packages, not binaries.** Packages are JSON
+  manifests over HTTPS whose files are shell scripts only; a manifest that
+  references a binary is rejected before any download. Downloaded executables
+  are forbidden on iOS (App Store 2.5.2), so this is by design, not a
+  limitation to be fixed. The index is user-set: `apt set-index <https-url>`.
 - **No unlimited background execution.** iOS suspends the app within seconds of
   leaving the foreground. Sessions are *snapshotted and restored*, not run as
   daemons. A timeout that outlives the app is a remote profile's job.
 - The `wasm`, `remote` and `external` backends are **declared and
   capability-gated but not implemented in this build**. The app reports what the
   device can really do and never offers a launch button for an engine it cannot
-  run.
+  run. (Wasm is the legitimate route to "native" third-party code on iOS; SSH
+  is the route to a full real shell: `bash`, `cmd`, `powershell` on a host.)
 - A single long command cannot be interrupted mid-way: the interpreter is
   synchronous and checks a cooperative flag between pipeline stages. The UI says
   so, and labels the button accordingly rather than pretending otherwise.
@@ -117,7 +124,7 @@ The engine is real, not a mock, and it is tested:
        │ Interpreter    │◄───────────── backends ───────────────┘
        │ Session        │      ┌──────────┬──────────┬─────────────┐
        │ FileSystem     │      │ builtin  │  wasm    │  remote     │
-       │ 53 commands    │      │ in-proc  │ WasmKit  │  SSH        │
+       │ 57 commands    │      │ in-proc  │ WasmKit  │  SSH        │
        └───────┬────────┘      └──────────┴──────────┴─────────────┘
                │
        ┌───────▼────────┐
@@ -150,7 +157,7 @@ Sources/TermuxCore/           portable core, no UIKit
   Commands/                   the 53 builtins
   Execution/                  BackendCapability, ProfileLauncher
 Sources/TermuxShellCLI/       headless driver for tests and CI
-Tests/TermuxCoreTests/        144 unit and end-to-end tests
+Tests/TermuxCoreTests/        158 unit and end-to-end tests
 App/                          SwiftUI app (iOS target, built in Xcode)
   Views/                      Home, Terminal, Profiles, Editor, Files, Sessions
 Docs/ARCHITECTURE.md          research, feasibility, roadmap
@@ -170,7 +177,7 @@ swift run termux-shell -c "printf 'b\na\n' > f | cat f | sort"
 ```
 
 Measured on the development host (Windows 11, Swift 6.4.3, MSVC 14.44):
-**144 tests, 0 failures**, 48 Swift files, 8,946 lines.
+**158 tests, 0 failures**, 52 Swift files, 9,632 lines.
 
 On Windows, Swift needs the MSVC environment and `SDKROOT` set, which is what
 `scripts/build-windows.cmd` does; without them `swift build` fails at manifest
@@ -214,10 +221,10 @@ built it must say so.
 
 **Executed and observed:**
 
-- 144 unit and end-to-end tests, 0 failures.
+- 158 unit and end-to-end tests, 0 failures.
 - A scripted journey through the real CLI covering navigation, file operations,
   pipelines, redirections, environment, aliases, history and `exit`.
-- A structure checker over all 48 Swift files: no `fork`, no `posix_spawn`, no
+- A structure checker over all 52 Swift files: no `fork`, no `posix_spawn`, no
   literal credential, every skill file well formed.
 
 **Not executed, for lack of a Mac:**
@@ -295,7 +302,7 @@ no Termux source is included, so no Termux copyright notice is reproduced.
 | Phase | Deliverable | State |
 | --- | --- | --- |
 | 1 | Research, licence audit, architecture | done |
-| 2 | Portable core: tokenizer, parser, interpreter, VFS, 53 commands | done, tested |
+| 2 | Portable core: tokenizer, parser, interpreter, VFS, 57 commands | done, tested |
 | 3 | Profile system: model, validation, import/export, launcher | done, tested |
 | 4 | SwiftUI app: five tabs, terminal, file manager, editor | written, never built |
 | 5 | SwiftTerm rendering for full-screen programs | next |
