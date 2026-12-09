@@ -1,0 +1,278 @@
+import Foundation
+import Combine
+import TermuxCore
+
+/// Bridges a `ShellSession` (which produces text) and a `TerminalScreen`
+/// (which turns that text into a grid).
+///
+/// Two properties matter more than anything else in this file:
+///
+/// 1. **Nothing blocking touches the main thread.** `ShellSession.run` is
+///    synchronous and can take seconds (a recursive `find`, a large `grep`).
+///    It therefore runs on a private serial queue. The keyboard stays
+///    responsive and the scroll view keeps moving while a command executes.
+///
+/// 2. **Only the main queue mutates published state.** The screen and every
+///    `@Published` property are written on the main queue, so SwiftUI never
+///    reads a half-written row while a worker is appending to the transcript.
+///
+/// The class is `@unchecked Sendable` for one reason: `workQueue.async` is a
+/// `@Sendable` closure and it captures `self`. Every field it touches is either
+/// confined to the worker (`session`) or confined to the main queue (`screen`,
+/// `revision`, the `@Published` set), and the hand-off points are the two
+/// `DispatchQueue.main.async` hops below.
+final class TerminalController: ObservableObject, @unchecked Sendable {
+
+    let session: ShellSession
+    let screen: TerminalScreen
+
+    /// Bumped whenever the screen changes, so SwiftUI redraws.
+    @Published private(set) var revision: Int = 0
+    @Published var input: String = ""
+
+    /// True while a command is executing on the worker queue.
+    @Published private(set) var isRunning = false
+
+    /// Number of lines waiting behind the running one.
+    @Published private(set) var queuedCount: Int = 0
+
+    /// Tab-completion suggestions for the current input.
+    @Published private(set) var completionCandidates: [String] = []
+
+    /// Main-thread copy of the prompt. The view must not read
+    /// `session.prompt` directly: the session is mutated on the worker queue.
+    @Published private(set) var promptText: String = ""
+
+    /// Main-thread copy of the command history, same reason.
+    @Published private(set) var history: [String] = []
+
+    /// Called on the main queue after a command finishes, so the app model can
+    /// persist the session without polling.
+    var onCommandFinished: (() -> Void)?
+
+    private let workQueue = DispatchQueue(label: "app.toish.shell.run", qos: .userInitiated)
+
+    /// Lines submitted but not started. Main queue only.
+    private var pendingLines: [String] = []
+
+    private var historyCursor: Int?
+
+    init(session: ShellSession, rows: Int = 40, columns: Int = 200) {
+        self.session = session
+        self.screen = TerminalScreen(rows: rows, columns: columns, scrollbackLimit: 4000)
+        self.screen.convertLineFeedToCarriageReturn = true
+        replay()
+    }
+
+    // MARK: - Feeding
+
+    /// Rebuilds the screen from the saved transcript. Called on creation and
+    /// after a session is restored from disk.
+    func replay() {
+        screen.reset()
+        for entry in session.transcript {
+            screen.feed(entry.text)
+        }
+        syncSessionState()
+        revision &+= 1
+    }
+
+    /// Copies the session fields the UI shows into published properties.
+    /// Main queue only.
+    private func syncSessionState() {
+        promptText = session.prompt
+        history = session.history
+    }
+
+    // MARK: - Running
+
+    /// Queues the current input line. Returns immediately.
+    func submit() {
+        let line = input
+        guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        input = ""
+        historyCursor = nil
+        completionCandidates = []
+        enqueue(line)
+    }
+
+    /// Queues a line that was not typed in the input field (a toolbar key).
+    func run(_ line: String) {
+        enqueue(line)
+    }
+
+    private func enqueue(_ line: String) {
+        pendingLines.append(line)
+        queuedCount = pendingLines.count
+        startNextIfIdle()
+    }
+
+    /// Stops what can honestly be stopped.
+    ///
+    /// The interpreter is synchronous and has no threads to kill, so:
+    /// * lines not yet started are dropped immediately;
+    /// * the running command is asked to stop through its cooperative flag,
+    ///   which it polls between pipeline stages.
+    ///
+    /// A single long command that never checkpoints (one regex over a huge
+    /// file) runs to completion. The UI says "Stopping" rather than claiming
+    /// an instant interrupt, because that is what actually happens.
+    func stop() {
+        pendingLines.removeAll()
+        queuedCount = 0
+        session.cancel()
+    }
+
+    private func startNextIfIdle() {
+        guard !isRunning, !pendingLines.isEmpty else { return }
+        let line = pendingLines.removeFirst()
+        queuedCount = pendingLines.count
+        isRunning = true
+
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            let status = self.session.run(line) { entry in
+                let text = entry.text
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.screen.feed(text)
+                    self.revision &+= 1
+                }
+            }
+            _ = status
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.syncSessionState()
+                self.revision &+= 1
+                self.isRunning = false
+                self.onCommandFinished?()
+                self.startNextIfIdle()
+            }
+        }
+    }
+
+    func cancelInput() {
+        input = ""
+        completionCandidates = []
+    }
+
+    // MARK: - History
+
+    func recallPrevious() {
+        guard !history.isEmpty else { return }
+        let index = historyCursor.map { max(0, $0 - 1) } ?? (history.count - 1)
+        historyCursor = index
+        input = history[index]
+    }
+
+    func recallNext() {
+        guard let cursor = historyCursor else { return }
+        let next = cursor + 1
+        if next >= history.count {
+            historyCursor = nil
+            input = ""
+        } else {
+            historyCursor = next
+            input = history[next]
+        }
+    }
+
+    // MARK: - Completion
+
+    func complete() {
+        let matches = session.completions(for: input)
+        guard !matches.isEmpty else {
+            completionCandidates = []
+            return
+        }
+        if matches.count == 1 {
+            replaceLastWord(with: matches[0], addSpace: !matches[0].hasSuffix("/"))
+            completionCandidates = []
+            return
+        }
+        let common = Self.longestCommonPrefix(matches)
+        if common.count > (lastWord(of: input)?.count ?? 0) {
+            replaceLastWord(with: common, addSpace: false)
+        }
+        completionCandidates = matches
+    }
+
+    func acceptCandidate(_ candidate: String) {
+        replaceLastWord(with: candidate, addSpace: !candidate.hasSuffix("/"))
+        completionCandidates = []
+    }
+
+    private func replaceLastWord(with replacement: String, addSpace: Bool) {
+        if let range = input.range(of: "[^ ]*$", options: .regularExpression) {
+            var updated = String(input[input.startIndex..<range.lowerBound]) + replacement
+            if addSpace { updated += " " }
+            input = updated
+        } else {
+            input = replacement + (addSpace ? " " : "")
+        }
+    }
+
+    private func lastWord(of text: String) -> String? {
+        text.split(separator: " ").last.map(String.init)
+    }
+
+    static func longestCommonPrefix(_ values: [String]) -> String {
+        guard let first = values.first else { return "" }
+        var prefix = first
+        for value in values.dropFirst() {
+            while !value.hasPrefix(prefix) && !prefix.isEmpty {
+                prefix.removeLast()
+            }
+            if prefix.isEmpty { break }
+        }
+        return prefix
+    }
+
+    // MARK: - Rendering
+
+    /// Everything the view needs to draw one frame, computed from a single
+    /// pass over the screen.
+    ///
+    /// It used to call `allRuns()` three times per redraw (rows, first index,
+    /// cursor), and `allRuns()` rebuilds every run of every row including the
+    /// whole scrollback. On a long session that is thousands of rows rebuilt
+    /// three times per keystroke. One snapshot fixes both the cost and the
+    /// risk of the three reads disagreeing mid-frame.
+    struct RenderSnapshot {
+        let rows: [[TerminalRun]]
+        let firstRow: Int
+        /// Cursor position relative to `rows`, or nil when hidden.
+        let cursor: CursorLocation?
+    }
+
+    func renderSnapshot() -> RenderSnapshot {
+        let rows = screen.allRuns()
+        let firstRow = max(0, rows.count - screen.rows)
+
+        var cursor: CursorLocation?
+        if screen.cursorVisible {
+            let row = firstRow + screen.cursorRow
+            if rows.indices.contains(row) {
+                cursor = CursorLocation(row: row, column: screen.cursorColumn)
+            }
+        }
+        return RenderSnapshot(rows: rows, firstRow: firstRow, cursor: cursor)
+    }
+
+    /// Fits the grid to the space the view actually has.
+    ///
+    /// The grid used to be fixed at 200 columns, so on a 390 pt iPhone every
+    /// line ran off the right edge. Column count now follows the measured
+    /// width of one monospaced cell, and row count the measured line height.
+    /// `TerminalScreen.resize` keeps the content and clamps the cursor, so a
+    /// rotation does not lose the scrollback.
+    func resize(rows: Int, columns: Int) {
+        let targetRows = max(1, rows)
+        let targetColumns = max(1, columns)
+        guard targetRows != screen.rows || targetColumns != screen.columns else { return }
+        screen.resize(rows: targetRows, columns: targetColumns)
+        revision &+= 1
+    }
+
+    var prompt: String { promptText }
+}

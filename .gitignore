@@ -1,33 +1,54 @@
-# Dépendances
-node_modules/
-
-# Secrets — ne JAMAIS committer
-.env
-
-# Sorties de build electron-builder
-release/
-dist/
-
-# Artefacts de développement locaux
-build-desktop/
-
-# Fichiers temporaires d'audit / de build
-_extracted.js
-_extracted.css
-_audit.js
-_build.bat
-build.out.log
-build.err.log
-
-# Systèmes
-Thumbs.db
-desktop.ini
+# macOS
 .DS_Store
+**/.DS_Store
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
 
-# Logs
-*.log
-npm-debug.log*
+# SwiftPM
+.build/
+.swiftpm/
+Package.resolved
 
-# References externes (code source VS Code, non versionne)
+# Xcode generated
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+
+# Secrets: never commit anything that could hold a credential
+.env
+.env.*
+!.env.example
+*.p8
+*.p12
+*.mobileprovision
+*.cer
+*.key
+AuthKey_*.p8
+Secrets.plist
+keychain-*.json
+
+# Local reference clones of upstream projects, kept out of the repo
 _reference/
 vscode-main/
+termux-app/
+termux-packages/
+proot-distro/
+
+# Editors and OS noise
+.vscode/
+.idea/
+*.swp
+*~
+Thumbs.db
+desktop.ini
+
+# Test and tool output
+*.log
+coverage/
+.swift-testing/
+
+# SwiftPM build output
+.build/

@@ -1,0 +1,402 @@
+import Foundation
+
+// Dispatch is a separate module on Linux.
+#if canImport(Dispatch)
+import Dispatch
+#endif
+
+/// Reference-typed environment shared by every command in a session.
+///
+/// A value type would silently drop `export` performed inside a pipeline,
+/// because each stage would mutate its own copy. One shared box makes
+/// `export`, `cd -` bookkeeping and alias definitions behave the way a POSIX
+/// shell does.
+public final class ShellEnvironment {
+    public var values: [String: String]
+
+    public init(_ values: [String: String] = [:]) {
+        self.values = values
+    }
+
+    public subscript(key: String) -> String? {
+        get { values[key] }
+        set { values[key] = newValue }
+    }
+}
+
+/// Where a command writes its output and reads its input.
+///
+/// Streams are closures rather than file handles so the same interpreter can
+/// drive a terminal, a test, a pipe, or a redirected file without knowing
+/// which.
+public struct ShellIO {
+    public var stdout: (String) -> Void
+    public var stderr: (String) -> Void
+    public var stdin: () -> String?
+
+    public init(
+        stdout: @escaping (String) -> Void = { _ in },
+        stderr: @escaping (String) -> Void = { _ in },
+        stdin: @escaping () -> String? = { nil }
+    ) {
+        self.stdout = stdout
+        self.stderr = stderr
+        self.stdin = stdin
+    }
+
+    /// Collects output into a string. Used by pipelines and tests.
+    public static func capturing() -> (io: ShellIO, output: () -> String) {
+        final class Box {
+            var text = ""
+            let lock = NSLock()
+            func append(_ s: String) { lock.lock(); text += s; lock.unlock() }
+            func value() -> String { lock.lock(); defer { lock.unlock() }; return text }
+        }
+        let box = Box()
+        let io = ShellIO(stdout: { box.append($0) }, stderr: { box.append($0) })
+        return (io, { box.value() })
+    }
+}
+
+/// A one-way flag that a command can poll to notice it should stop.
+///
+/// The integrated shell is synchronous, so there is no signal to deliver and no
+/// thread to kill. A cooperative flag is the only honest mechanism: commands
+/// check it between stages and inside their long loops, and the ones that
+/// cannot check (a single slow regex over a huge file) run to completion.
+///
+/// Lock-protected because the flag is set from the UI thread while the command
+/// runs on a worker queue.
+public final class CancellationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+
+    public init() {}
+
+    public var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return flag
+    }
+
+    public func cancel() {
+        lock.lock()
+        flag = true
+        lock.unlock()
+    }
+
+    public func reset() {
+        lock.lock()
+        flag = false
+        lock.unlock()
+    }
+}
+
+/// The environment a single command runs with.
+public final class ShellContext {
+    public let filesystem: ShellFileSystem
+    public let env: ShellEnvironment
+    public var io: ShellIO
+    public let commandRegistry: CommandRegistry
+    /// The whole session, so builtins like `cd` can update the prompt.
+    public weak var session: ShellSession?
+    /// Set by `exit` so the session knows to stop.
+    public var requestedExit: Int32?
+    /// Polled by long-running commands. Nil means "never cancelled".
+    public var cancellation: CancellationFlag?
+
+    /// True when the user asked the running command to stop.
+    public var isCancelled: Bool { cancellation?.isCancelled ?? false }
+
+    public init(
+        filesystem: ShellFileSystem,
+        environment: ShellEnvironment,
+        io: ShellIO,
+        commandRegistry: CommandRegistry,
+        session: ShellSession? = nil
+    ) {
+        self.filesystem = filesystem
+        self.env = environment
+        self.io = io
+        self.commandRegistry = commandRegistry
+        self.session = session
+    }
+
+    public convenience init(
+        filesystem: ShellFileSystem,
+        environment: [String: String],
+        io: ShellIO,
+        commandRegistry: CommandRegistry,
+        session: ShellSession? = nil
+    ) {
+        self.init(
+            filesystem: filesystem,
+            environment: ShellEnvironment(environment),
+            io: io,
+            commandRegistry: commandRegistry,
+            session: session
+        )
+    }
+
+    /// Dictionary view of the shared environment.
+    public var environment: [String: String] {
+        get { env.values }
+        set { env.values = newValue }
+    }
+
+    public var home: String { filesystem.home }
+    public var cwd: String { filesystem.currentDirectory }
+
+    /// Resolves a path against the current working directory.
+    public func resolve(_ path: String) -> String {
+        PathResolver.absolute(path, cwd: cwd, home: home)
+    }
+}
+
+/// A builtin or an external-style command.
+public struct AnyShellCommand {
+    public let name: String
+    public let summary: String
+    public let usage: String?
+    public let run: (ShellContext, [String]) throws -> Int32
+
+    public init(name: String, summary: String, usage: String? = nil, run: @escaping (ShellContext, [String]) throws -> Int32) {
+        self.name = name
+        self.summary = summary
+        self.usage = usage
+        self.run = run
+    }
+}
+
+/// The set of commands available to the integrated shell.
+public final class CommandRegistry {
+    private var commands: [String: AnyShellCommand] = [:]
+    public private(set) var aliases: [String: String] = [:]
+
+    public init() {}
+
+    public func register(_ command: AnyShellCommand) {
+        commands[command.name] = command
+    }
+
+    public func alias(_ alias: String, to target: String) {
+        aliases[alias] = target
+    }
+
+    public func removeAlias(_ alias: String) {
+        aliases.removeValue(forKey: alias)
+    }
+
+    public func command(named name: String) -> AnyShellCommand? {
+        if let direct = commands[name] { return direct }
+        if let target = aliases[name] { return commands[target] }
+        return nil
+    }
+
+    /// True when the name exists (as a command or an alias).
+    public func contains(_ name: String) -> Bool {
+        command(named: name) != nil
+    }
+
+    public var all: [AnyShellCommand] {
+        commands.values.sorted { $0.name < $1.name }
+    }
+
+    public func names() -> [String] {
+        (Array(commands.keys) + Array(aliases.keys)).sorted()
+    }
+
+    /// A registry with the default command set installed.
+    public static func standard() -> CommandRegistry {
+        let registry = CommandRegistry()
+        Builtins.install(into: registry)
+        return registry
+    }
+}
+
+/// Runs a parsed `ShellScript` against a context.
+public struct ShellInterpreter {
+
+    public init() {}
+
+    /// Executes every stage, honouring `&&`, `||`, `;` and backgrounding.
+    /// Returns the exit status of the last executed stage.
+    @discardableResult
+    public func execute(_ script: ShellScript, in context: ShellContext) -> Int32 {
+        var status: Int32 = 0
+        for stage in script.stages {
+            // Between stages the shell can still stop cleanly. 130 is the
+            // conventional status for "terminated by interrupt".
+            if context.isCancelled {
+                context.io.stderr("^C\n")
+                return 130
+            }
+            switch stage.connector {
+            case .always:
+                break
+            case .onSuccess where status != 0:
+                continue
+            case .onFailure where status == 0:
+                continue
+            default:
+                break
+            }
+
+            status = runPipeline(stage.pipeline, in: context)
+            context.session?.lastExitCode = status
+
+            if context.requestedExit != nil {
+                return status
+            }
+        }
+        return status
+    }
+
+    /// Runs one pipeline, chaining stdout of each command into the next.
+    public func runPipeline(_ pipeline: ShellPipeline, in context: ShellContext) -> Int32 {
+        guard !pipeline.commands.isEmpty else { return 0 }
+
+        if pipeline.background {
+            // The integrated shell has no process table: a background stage
+            // runs detached from the prompt and writes to the session log so
+            // the user can read it afterwards. The remote backend runs a real
+            // background job instead.
+            let command = pipeline.commands[0]
+            let captured = ShellContext(
+                filesystem: context.filesystem,
+                environment: context.env,
+                io: context.io,
+                commandRegistry: context.commandRegistry,
+                session: context.session
+            )
+            context.session?.note("background: \(command.words.joined(separator: " "))")
+            DispatchQueue.global(qos: .utility).async {
+                _ = self.runSingle(command, input: "", in: captured)
+            }
+            return 0
+        }
+
+        var input = ""
+        var status: Int32 = 0
+
+        for (index, command) in pipeline.commands.enumerated() {
+            if context.isCancelled {
+                context.io.stderr("^C\n")
+                return 130
+            }
+            let isLast = index == pipeline.commands.count - 1
+
+            if isLast {
+                status = runSingle(command, input: input, in: context)
+            } else {
+                let collected = ShellIO.capturing()
+                let stageContext = ShellContext(
+                    filesystem: context.filesystem,
+                    environment: context.env,
+                    io: collected.io,
+                    commandRegistry: context.commandRegistry,
+                    session: context.session
+                )
+                status = runSingle(command, input: input, in: stageContext)
+                input = collected.output()
+                if status != 0 { break }
+            }
+        }
+
+        return status
+    }
+
+    /// Applies redirections by swapping the context's streams, runs one
+    /// command, then restores. The environment box is shared, so `export`
+    /// inside a pipeline persists.
+    private func runSingle(_ command: ShellCommand, input: String, in context: ShellContext) -> Int32 {
+        guard !command.words.isEmpty else { return 0 }
+
+        var name = command.name
+        var arguments = command.arguments
+
+        // An alias is a command line, not a command name. Expand it into
+        // words so `alias ll='ls -l'` followed by `ll /tmp` runs
+        // `ls -l /tmp`, which is what a POSIX shell does.
+        if let target = context.commandRegistry.aliases[name] {
+            let expanded = (try? ShellTokenizer.tokenize(
+                target,
+                environment: context.environment,
+                home: context.home,
+                lastExitCode: context.session?.lastExitCode ?? 0
+            )) ?? []
+            let words = expanded.compactMap { token -> String? in
+                if case .word(let text) = token { return text }
+                return nil
+            }
+            if let first = words.first {
+                name = first
+                arguments = Array(words.dropFirst()) + arguments
+            }
+        }
+
+        guard let resolved = context.commandRegistry.command(named: name) else {
+            context.io.stderr("\(name): command not found\n")
+            return 127
+        }
+
+        let originalIO = context.io
+        var io = context.io
+        var finishRedirect: (() -> Void)?
+
+        if let output = command.outputRedirect {
+            let path = context.resolve(output)
+            let append = command.appendOutput
+            let filesystem = context.filesystem
+            final class Buffer { var text = "" }
+            let buffer = Buffer()
+            io.stdout = { chunk in buffer.text += chunk }
+            finishRedirect = {
+                let data = Data(buffer.text.utf8)
+                do {
+                    if append {
+                        try filesystem.append(path, data: data)
+                    } else {
+                        try filesystem.write(path, data: data)
+                    }
+                } catch {
+                    context.io.stderr("\(output): \(error)\n")
+                }
+            }
+        }
+
+        if let inputPath = command.inputRedirect {
+            let path = context.resolve(inputPath)
+            do {
+                let data = try context.filesystem.read(path)
+                let text = String(decoding: data, as: UTF8.self)
+                io.stdin = { text }
+            } catch {
+                context.io.stderr("\(inputPath): \(error)\n")
+                return 1
+            }
+        } else if !input.isEmpty {
+            io.stdin = { input }
+        }
+
+        context.io = io
+        let status: Int32
+        do {
+            status = try resolved.run(context, arguments)
+        } catch let error as ShellFileSystemError {
+            context.io.stderr("\(name): \(error.description)\n")
+            context.io = originalIO
+            finishRedirect?()
+            return 1
+        } catch {
+            context.io.stderr("\(name): \(error)\n")
+            context.io = originalIO
+            finishRedirect?()
+            return 1
+        }
+
+        context.io = originalIO
+        finishRedirect?()
+        return status
+    }
+}

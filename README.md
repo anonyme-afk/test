@@ -1,84 +1,305 @@
-# 🎮 GameCraft Studio
+# Toish: a native terminal for iOS
 
-Studio professionnel de création de jeux vidéo assistée par IA. Application de
-bureau (Electron) qui fonctionne aussi comme simple page web. Décris un jeu en
-français, l'IA génère les fichiers du projet, l'aperçu s'exécute immédiatement.
+A terminal and development environment for iPhone and iPad, written in Swift,
+inspired by Termux.
 
-## ✨ Fonctionnalités
+**Toish** is a working title used in the code and the interface. It is not a
+trademark claim, and this project is not affiliated with or endorsed by the
+Termux project.
 
-- **Plusieurs fournisseurs d'IA** : Ollama (local), OpenAI, Anthropic, Gemini,
-  LM Studio et tout endpoint compatible OpenAI. Streaming en temps réel.
-- **Résilience** : réessai automatique (backoff exponentiel), messages clairs
-  pour les erreurs 401 / 403 / 404 / 429.
-- **Compteur de tokens** : estimation de la consommation avant et après envoi.
-- **Sous-agents spécialisés** : l'IA principale délègue à des agents
-  programmation / conception / monde / graphisme / test / documentation.
-- **Moteurs de jeux** : aperçu HTML5/Canvas/WebGL/Three.js intégré, et export
-  vers Godot 4 si installé.
-- **Mode développeur** : inspection des prompts bruts, logs HTTP (latence,
-  tokens), hyperparamètres (température, top-p, penalties), endpoints
-  personnalisés.
-- **Vie privée** : clés API chiffrées au repos (coffre-fort de l'OS), aucune
-  télémétrie, export RGPD et suppression de l'historique en un clic.
+Status: **the engine is implemented, tested and passing; the SwiftUI app target
+is written and syntactically valid but has not been built with Xcode yet**,
+because no macOS machine was available. See [Verification](#verification) for
+exactly what was and was not executed.
 
-## 🚀 Démarrage rapide
+---
+
+## Why this exists
+
+Termux is a thin Android app around a native Linux userland. It unpacks real
+arm64 binaries into `$PREFIX`, then does one thing: `fork` + `exec` a shell and
+wire its streams to a PTY that a terminal view renders.
+
+Every step of that is forbidden on iOS:
+
+| Termux does | iOS says |
+| --- | --- |
+| `fork()` | blocked by the sandbox |
+| `execve()` of a file in the data container | blocked, plus code signing refuses unsigned Mach-O |
+| executes downloaded binaries | App Store guideline 2.5.2 |
+| `apt install` | needs executable bits in a writable directory, which the sandbox does not grant |
+
+So a direct port is impossible, and any product that claims otherwise is either
+emulating (slow) or shipping something that will not survive review. What is
+portable is the *design*: the session model, the profile system, the terminal
+rendering and the shell UX. The process model has to be replaced.
+
+Toish replaces it with an **in-process POSIX-like interpreter** written in
+Swift. That is the honest core of this project.
+
+## What actually works
+
+The engine is real, not a mock, and it is tested:
+
+- A POSIX-like shell: `|`, `>`, `>>`, `<`, `&&`, `||`, `;`, `&`, `$VAR`,
+  `${VAR}`, `$?`, `~`, single quotes, double quotes, aliases.
+- **53 commands**, grouped:
+  - files: `ls cat cp mv rm mkdir touch stat find du tree pwd cd`
+  - text: `echo printf wc head tail grep sed sort uniq cut tr rev tee nl base64`
+  - system: `uname whoami date env export unset history clear help type which
+    sleep true false seq yes`
+  - control: `alias unalias source eval exit set`
+  - network: `http ping ipconfig`
+- A sandboxed filesystem that refuses to leave its root.
+- A session model with history, transcript, working directory, environment and
+  **atomic** JSON persistence: a suspension mid-write cannot corrupt the last
+  good state.
+- A real VT screen: fixed grid, cursor, pending wrap, scroll regions, alternate
+  screen, SGR with 16/256/true colour, device status reports so a TUI that asks
+  where the cursor is does not hang.
+- A universal profile system: any command, any arguments, any environment, any
+  working directory, startup and shutdown scripts, terminal settings, API and
+  connection settings. JSON in, JSON out. Secrets only by Keychain reference.
+- Five tabs (Home, Terminal, Profiles, Files, Sessions) plus a Settings sheet,
+  because iOS tops out at five.
+
+## What does not work, and is not claimed
+
+- **No `fork`, no real PTY, no job control.** `Ctrl-Z`, `fg`, `bg` do not exist
+  here. iOS gives no process tree.
+- **No `apt`, no package installation, no downloaded binaries, no compiler that
+  produces native code.**
+- **No unlimited background execution.** iOS suspends the app within seconds of
+  leaving the foreground. Sessions are *snapshotted and restored*, not run as
+  daemons. A timeout that outlives the app is a remote profile's job.
+- The `wasm`, `remote` and `external` backends are **declared and
+  capability-gated but not implemented in this build**. The app reports what the
+  device can really do and never offers a launch button for an engine it cannot
+  run.
+- A single long command cannot be interrupted mid-way: the interpreter is
+  synchronous and checks a cooperative flag between pipeline stages. The UI says
+  so, and labels the button accordingly rather than pretending otherwise.
+
+## Architecture
+
+```
+┌──────────────────────────── iOS app (SwiftUI) ────────────────────────────────┐
+│  Home │ Terminal │ Profiles │ Files │ Sessions        (Settings as a sheet)   │
+│                                                                               │
+│  AppModel ──owns──► sessions[], profiles[], theme, sandbox root               │
+└──────────────┬────────────────────────────────────────────────┬───────────────┘
+               │                                                │
+       ┌───────▼────────┐                              ┌────────▼─────────┐
+       │  TermuxCore    │  portable, no UIKit          │  ProfileLauncher │
+       │                │                              │  validates + env │
+       │ Tokenizer      │                              └────────┬─────────┘
+       │ Parser         │                                       │
+       │ Interpreter    │◄───────────── backends ───────────────┘
+       │ Session        │      ┌──────────┬──────────┬─────────────┐
+       │ FileSystem     │      │ builtin  │  wasm    │  remote     │
+       │ 53 commands    │      │ in-proc  │ WasmKit  │  SSH        │
+       └───────┬────────┘      └──────────┴──────────┴─────────────┘
+               │
+       ┌───────▼────────┐
+       │  SessionStore  │  atomic JSON: profiles.json, sessions/<uuid>.json
+       └────────────────┘
+```
+
+Five rules shaped it:
+
+1. **The core never imports UIKit.** That is what makes it testable on Windows
+   and Linux CI, and why the same code is meant to run unchanged on iOS and
+   macOS.
+2. **Profiles are data, not code.** Plain JSON, every field optional with a
+   default, unknown keys preserved, secrets referenced by `keychain:` id.
+3. **Backends are capability-gated.** `BackendCapability` reports what the device
+   can actually do.
+4. **Everything persists atomically.** iOS suspends without warning.
+5. **The shell is honest about its limits.** `sleep` refuses long waits, `ping`
+   says it is a TCP probe, `yes` stops at 1000 lines. A command that cannot do
+   the real thing says so instead of faking it.
+
+## Layout
+
+```
+Package.swift                 SwiftPM: TermuxCore (library) + termux-shell (CLI)
+Sources/TermuxCore/           portable core, no UIKit
+  Model/                      Profile, ProfileValidator, SampleProfiles
+  Shell/                      tokenizer, parser, interpreter, filesystem, session
+  Screen/                     TerminalScreen, the VT state machine
+  Commands/                   the 53 builtins
+  Execution/                  BackendCapability, ProfileLauncher
+Sources/TermuxShellCLI/       headless driver for tests and CI
+Tests/TermuxCoreTests/        144 unit and end-to-end tests
+App/                          SwiftUI app (iOS target, built in Xcode)
+  Views/                      Home, Terminal, Profiles, Editor, Files, Sessions
+Docs/ARCHITECTURE.md          research, feasibility, roadmap
+Docs/QA-REPORT.md             what was tested, what was not, and why
+.claude/skills/               project-specific engineering notes
+.github/workflows/ci.yml      macOS core + Linux core + iOS app + platform guard
+```
+
+## Build and test the core
+
+The core has no Apple dependency, so it builds anywhere Swift does:
 
 ```bash
-npm install
-npm start            # lance l'app Electron en développement
+swift build
+swift test
+swift run termux-shell -c "printf 'b\na\n' > f | cat f | sort"
 ```
 
-Pour l'utiliser comme simple page web, ouvrez `studio.html` dans un navigateur.
+Measured on the development host (Windows 11, Swift 6.4.3, MSVC 14.44):
+**144 tests, 0 failures**, 48 Swift files, 8,946 lines.
 
-## 📦 Construire l'application de bureau
+On Windows, Swift needs the MSVC environment and `SDKROOT` set, which is what
+`scripts/build-windows.cmd` does; without them `swift build` fails at manifest
+load with "unable to load standard library for target
+'x86_64-unknown-windows-msvc'".
+
+The same suite runs in CI on macOS and on Ubuntu.
+
+## Build the app
+
+The SwiftUI sources live in `App/`, and `project.yml` declares the Xcode project
+and both targets, so the project is **generated** rather than hand-made:
 
 ```bash
-npm run dist         # installeur + portable pour l'OS courant
+brew install xcodegen
+xcodegen generate
+open Toish.xcodeproj
 ```
 
-Produit les livrables dans `release/` :
-- **Windows** : `GameCraft Studio Setup.exe` (installeur) + `.exe` portable
-- **Linux** : `.AppImage` + `.deb`
-- **macOS** : `.dmg`
-
-La compilation multi-OS est automatisée via GitHub Actions (`.github/workflows/build.yml`).
-
-## 🔒 Sécurité & vie privée
-
-- Les clés API ne quittent jamais votre machine (appels client → API direct).
-- En application de bureau, elles sont chiffrées via le coffre-fort du système
-  (`safeStorage` d'Electron : Keychain / DPAPI / kwalallet). Sinon, stockage
-  local chiffré AES-256.
-- Aucune donnée n'est envoyée à un serveur GameCraft. En mode 100 % local
-  (Ollama / LM Studio), aucun log ni prompt ne sort de votre machine.
-
-Voir [Documents légaux](docs/legal.md).
-
-## 📁 Structure du projet
-
-```
-studio.html      Coquille HTML (charge styles.css + app.js)
-styles.css       Feuille de style unique
-app.js           Bundle généré — NE PAS éditer à la main
-js/              Sources lisibles, une section par fichier (éditez ici)
-  scripts/bundle.js   Regénère app.js depuis js/
-electron/        Processus principal + préchargement (pont sécurisé)
-tests/           Tests unitaires (node --test)
-docs/            Documents légaux
-```
-
-Après toute modification dans `js/`, régénérez le bundle :
+Or use the script, which picks a simulator that actually exists on the machine
+instead of assuming a device name:
 
 ```bash
-node scripts/bundle.js
+./scripts/build-ios.sh          # build for a simulator
+./scripts/build-ios.sh test     # build and run the tests
+./scripts/build-ios.sh device   # archive for signing
 ```
 
-## 🧪 Tests
+Set your development team in the target's Signing settings before archiving.
+The CI job `app-ios` does the simulator build on every push with
+`CODE_SIGNING_ALLOWED=NO`.
+
+`App/PrivacyInfo.xcprivacy` is committed because App Store submission requires a
+privacy manifest for the file-timestamp, disk-space and UserDefaults APIs the app
+uses.
+
+## Verification
+
+This section exists because a project that cannot be run on the machine that
+built it must say so.
+
+**Executed and observed:**
+
+- 144 unit and end-to-end tests, 0 failures.
+- A scripted journey through the real CLI covering navigation, file operations,
+  pipelines, redirections, environment, aliases, history and `exit`.
+- A structure checker over all 48 Swift files: no `fork`, no `posix_spawn`, no
+  literal credential, every skill file well formed.
+
+**Not executed, for lack of a Mac:**
+
+- `xcodegen generate` and `xcodebuild`: the SwiftUI layer passes `swiftc -parse`
+  (so it is syntactically valid) but has never been type-checked against the iOS
+  SDK.
+- App launch, navigation, keyboard behaviour, backgrounding and restore, Keychain
+  access, import and export pickers, light/dark, rotation, Dynamic Type,
+  accessibility.
+- Real API calls to any agent gateway.
+- App Store submission.
+
+`Docs/QA-REPORT.md` records the full result, including the five bugs this pass
+found (`cut` delimiter, `tr` ranges, `exit` propagation, `unalias` no-op, and
+`source` aborting and dropping its output) and how each was fixed and pinned by a
+test.
+
+## Profiles
+
+Profiles are plain JSON. A minimal one:
+
+```json
+{
+  "name": "Claude Code",
+  "icon": "sparkles",
+  "kind": "agent",
+  "backend": "remote",
+  "command": "claude",
+  "workingDirectory": "~/projects",
+  "api": {
+    "provider": "anthropic",
+    "baseURL": "https://your-gateway.example",
+    "apiKey": "keychain:claude-personal",
+    "model": "claude-opus-5-5"
+  }
+}
+```
+
+Rules the model enforces:
+
+- `apiKey` must be `keychain:<id>`. A literal secret is rejected by
+  `ProfileValidator`, so a hand-edited file cannot leak a credential into a
+  backup or an export.
+- Unknown keys are preserved on round-trip, so a newer version's fields survive a
+  save from an older one.
+- Every field is optional with a default, so a two-line profile is valid.
+
+Supported agents: Claude Code, Codex, OpenCode, Gemini CLI, Aider, and any custom
+gateway that speaks an OpenAI-compatible or Anthropic-compatible API.
+
+The app itself never holds a key: it stores `keychain:<id>` in the profile,
+resolves it at launch, and redacts the resolved value out of the session
+transcript before that transcript is written to disk.
+
+## Licences
+
+GPL-3.0 for this project. Third-party notices are in the app's Licences view and
+in `NOTICE.md`.
+
+| Project | Licence | Used how |
+| --- | --- | --- |
+| Termux (`termux-app`, `termux-packages`, `proot-distro`) | GPLv3 only, Apache-2.0 for `terminal-view` and `terminal-emulator` | functional reference, **no code linked** |
+| SwiftTerm | MIT | planned renderer, not linked |
+| iSH | GPLv3 + an additional iOS covenant | reference only, not linked |
+| ios_system | BSD-3-Clause | optional backend candidate, not linked |
+| WasmKit | MIT | optional backend candidate, not linked |
+| WAMR | Apache-2.0 | evaluated, iOS not documented as supported |
+
+Because this project is GPL-3.0 and Termux is GPLv3, the licences are compatible;
+no Termux source is included, so no Termux copyright notice is reproduced.
+
+## Roadmap
+
+| Phase | Deliverable | State |
+| --- | --- | --- |
+| 1 | Research, licence audit, architecture | done |
+| 2 | Portable core: tokenizer, parser, interpreter, VFS, 53 commands | done, tested |
+| 3 | Profile system: model, validation, import/export, launcher | done, tested |
+| 4 | SwiftUI app: five tabs, terminal, file manager, editor | written, never built |
+| 5 | SwiftTerm rendering for full-screen programs | next |
+| 6 | WasmKit backend | planned |
+| 7 | SSH backend | planned |
+| 8 | Device testing and App Store compatibility pass | needs hardware |
+
+## Contributing
+
+The core is the part that can be worked on without a Mac, and it is where help
+is most useful:
 
 ```bash
-npm test
+swift test                       # must stay green
+python3 scripts/check_swift_structure.py
 ```
 
-## 📄 Licence
+Two rules keep the project honest:
 
-MIT — voir [LICENSE](LICENSE).
+1. A command that cannot do the real thing must say so in its output, not fake
+   success.
+2. No test is reported as passing unless it was actually run.
+
+## Name
+
+The reference product is Termux, by the Termux project. This application is an
+independent work and is not affiliated with or endorsed by it.

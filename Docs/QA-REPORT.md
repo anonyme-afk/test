@@ -1,0 +1,264 @@
+# QA report
+
+Date: 2026-12-08.
+Scope: functional and UX testing of the Toish core and the iOS app sources.
+Verdict: **the core is tested and passing (144 tests); the SwiftUI layer is
+type-checked by the Swift parser but has never been built with Xcode or run on
+a device or simulator, because this host has no Xcode.**
+
+---
+
+## 1. Environment actually used
+
+| Item | Value |
+| --- | --- |
+| Host OS | Windows 11 Pro Education, build 26300.9974 |
+| Shell toolchain | Swift 6.4.3 (x86_64-unknown-windows-msvc) |
+| Linker prerequisites | Visual Studio 2022 Build Tools, MSVC 14.44, Windows SDK 10.0.26100 |
+| Build wrapper | `scripts/build-windows.cmd` (loads `vcvars64.bat` and sets `SDKROOT`) |
+| Code | `Sources/TermuxCore`, `Sources/TermuxShellCLI`, `Tests/TermuxCoreTests` |
+| Claude Code | 2.1.336 |
+
+### What is absent, and why it matters
+
+| Tool | State | Consequence |
+| --- | --- | --- |
+| `xcodebuild` | absent | no app target can be built |
+| `xcrun` | absent | `xcrun mcpbridge` is impossible |
+| `simctl` | absent | no simulator can be booted |
+| `Xcode.app` | absent | no iOS SDK, no simulator runtime |
+| `simulator-use` MCP | not installed | requires macOS plus a simulator |
+| AppTestCircuit plugin | not found in any configured marketplace | cannot be installed |
+| Apple's Xcode MCP | not installable | requires `xcrun`, which requires Xcode |
+
+The requested macOS steps were therefore **not** performed. No simulator was
+started, no app was installed on one, and no screenshot of a running app
+exists. Adding configuration entries for tools that cannot run would have made
+the environment look complete while doing nothing.
+
+The `.github/workflows/ci.yml` job `app-ios` is what actually proves the app
+compiles: it runs `xcodegen generate` then `xcodebuild` on `macos-15`. That job
+has not been run yet, because it needs a push to GitHub.
+
+## 2. Tools successfully installed on this host
+
+| Tool | Version | Verified by |
+| --- | --- | --- |
+| Swift | 6.4.3 | `swift --version` |
+| GitHub CLI | 2.106.1 | `gh --version` (not authenticated) |
+| Rust / cargo | 1.100.1 | `cargo --version` |
+| Node.js | 24.20.0 | pre-existing |
+| Python | 3.15.2 | pre-existing |
+
+Swift and `gh` were installed through `winget`. Rust came with its own
+`rustup-init`. `gh auth status` reports **not logged into any GitHub host**, so
+no push or PR was attempted.
+
+## 3. Method
+
+Because no simulator exists, testing was done the way a user of the terminal
+would experience it: by running the real command interpreter through the shipped
+CLI and reading its actual output. A 50-line script covering navigation, file
+operations, pipelines, redirections, environment, aliases, history and exit was
+executed with `termux-shell -f`. Every result below is copied from that run.
+
+This is genuine end-to-end testing of the engine. It is **not** a substitute for
+testing the SwiftUI layer, which remains unverified.
+
+## 4. What was tested, and the result
+
+### Terminal behaviour (passed)
+
+| Behaviour | Command | Observed |
+| --- | --- | --- |
+| Working directory | `pwd` after nested `cd` | `/home/user/demo/src` |
+| Prompt shrinks home | `~/demo/src $` | correct |
+| Create and append | `echo … > a.txt`, `>>` | both lines present |
+| Pipeline chain | `cat list.txt \| sort \| head -n 2` | `a`, `b` |
+| Redirection plus pipe | `printf … > list.txt` then read | correct |
+| `grep` hit and miss | `grep two a.txt` / `grep missing` | match printed / silent, status 1 |
+| `&&` / `\|\|` | `echo x && false \|\| echo fallback-ran` | `fallback-ran` printed |
+| `cd ..` and `cd -` | navigation | returns to previous directory |
+| `ls`, `ls -l` | listing | sorted, long form aligned |
+| Missing file | `cat missing.txt` | `no such file or directory` |
+| Missing directory | `cd nope` | `no such file or directory` |
+| Directory removal | `mkdir demo`, `rm -r demo` | removed |
+| Metadata | `stat empty.txt` | type, size, ISO timestamp |
+| Tree walk | `find . -name "*.txt"` | 3 matches |
+| Size | `du -h .` | `24 bytes` |
+| Tree view | `tree -L 2` | correct box drawing, counts |
+| Sequence | `seq 3` | `1 2 3` |
+| Base64 | `echo hello \| base64` | `aGVsbG8K` |
+| Reverse | `echo abc \| rev` | `cba` |
+| Numbering | `nl a.txt` | numbered |
+| Sort reverse | `sort -r` | descending |
+| Dedup count | `uniq -c` | counted |
+| Env variable | `export` / `echo` / `unset` | `hi`, then empty |
+| Alias | `alias ll='ls -l'` then `ll` | long listing |
+| Alias description | `type ll` | `ll is an alias for ls -l` |
+| Command lookup | `which ls` | `/integrated/ls` |
+| Per-command help | `help wc` | summary and usage |
+| History | `history` | 49 numbered entries |
+
+### Bugs found and fixed during this pass
+
+**Bug 1: `cut` ignored an attached delimiter.**
+
+- Reproduction: `printf 'x,y,z\n' | cut -d, -f2`
+- Observed: `x,y,z` (the whole line)
+- Expected: `y`
+- Cause: the parser only accepted `-d ,` with a separating space; `-d,` was
+  treated as a filename and the default tab delimiter was used.
+- Fix: accepts `-d,X` and `-d ,`, plus `-f1,3` field lists.
+- Verified: the same command now prints `y`.
+
+**Bug 2: `tr` did not expand character ranges.**
+
+- Reproduction: `echo "ABC" | tr 'A-C' 'a-c'`
+- Observed: `aBc` (only `A` and `C` mapped)
+- Expected: `abc`
+- Cause: the dash was treated as a literal member of the set.
+- Fix: ranges are expanded before the mapping is built.
+- Verified: the same command now prints `abc`.
+
+**Bug 3: `exit` did not stop a multi-line script.**
+
+- Reproduction: a script containing `echo before`, `exit 0`, `echo after`
+- Observed: `after` was printed
+- Expected: the script stops
+- Cause: callers tested the exit status, and `exit 0` looks like success.
+- Fix: the session now exposes `exitRequested`; the CLI script runner,
+  `source` and the interactive loop all stop on it.
+- Verified: the script ends after `exit 0`, and `termux-shell -c "exit 7"`
+  exits with code 7.
+
+**Bug 4: `unalias` was a stub that removed nothing.**
+
+- Reproduction: `alias ll='ls -l'`, `unalias ll`, then `type ll`
+- Observed: `ll` still resolved (the command returned 0 without touching the
+  registry)
+- Expected: the alias is gone, and an unknown name reports `unalias: name:
+  not found` with status 1
+- Fix: `unalias` now removes each named alias, supports `unalias -a`, prints
+  usage with no arguments, and returns 1 for a name that does not exist.
+- Verified end to end through the CLI.
+
+**Bug 5: `source` aborted the file at the first failing command, and its
+output never reached the caller.**
+
+- Reproduction: a script containing `echo first`, `nope-xyz`, `echo third`,
+  run with `source f.sh`
+- Observed: `third` never ran, and nothing at all was printed unless the
+  caller passed a listener
+- Expected: a POSIX shell keeps going after a failing command (only `exit`
+  stops a sourced file), and the output goes to the caller's stream
+- Cause: the loop broke on `status != 0`; and the nested `session.run` call
+  carried no listener, so entries reached the transcript but not the terminal
+- Fix: the loop breaks only on `session.exitRequested`; `ShellSession` now
+  remembers the listener of the run in progress and a nested `run` inherits it.
+  `cd` and `export` inside a sourced file still affect the caller.
+- Verified end to end: `source f.sh` prints `first`, the "command not found"
+  error and `third`, and a sourced `cd work` changes the caller's directory.
+
+All five are covered by regression tests so they cannot come back silently.
+
+## 5. Automated suite
+
+| Metric | Value |
+| --- | --- |
+| Test functions | 144 |
+| Result | **144 passed, 0 failed** |
+| Files under test | 48 Swift files (core, CLI, app, tests), 8,946 lines |
+| Commands implemented | 53 |
+| Structure checker | 48 files checked, 0 problems |
+
+Test groups: path resolution, tokenizer, parser, filesystem (in-memory and
+sandboxed local), session and interpreter, profile model and validation,
+backend capability, secret redaction, terminal screen (22 tests: cursor
+addressing, erase, scroll regions, alternate screen, 256 and true colour,
+sequence split across reads), and command regressions.
+
+## 6. What could not be tested, and why
+
+| Area | Status | Reason |
+| --- | --- | --- |
+| App launch, navigation, all six screens | **untested** | no simulator, no Xcode |
+| SwiftUI keyboard behaviour and resizing | **untested** | same |
+| Backgrounding and session restore on device | **untested** | same |
+| Keychain read and write | **untested** | needs a running app with an entitlement |
+| Import and export pickers | **untested** | needs a running app |
+| Light and dark mode, rotation, Dynamic Type | **untested** | same |
+| Accessibility | **untested** | same |
+| Real API calls to any agent gateway | **untested** | no credentials, and no app to run them from |
+| App Store submission | **not performed** | needs a Mac, a team ID and a signed archive |
+
+Any statement about the app's usability that came from reading the code would
+be a guess, so §7 says only what the source makes objectively checkable.
+
+## 7. UX issues visible in the source
+
+All seven were fixed after the first pass. None has been verified by
+interaction, because no simulator is available on this host.
+
+1. **The terminal cursor is drawn as a `▏` character inside the text** (it
+   polluted copy/paste and reflowed every row on each keystroke).
+   **Fixed:** the cursor is an overlay rectangle positioned from
+   `cursorLocation()`, the cell width is measured from the same font the rows
+   use, and rows are keyed by absolute line number so a new scrollback line
+   does not renumber the whole list.
+2. **`TerminalController.submit()` ran synchronously on the main thread.**
+   **Fixed:** commands run on a private serial queue, entries stream back
+   through `DispatchQueue.main.async`, `@Published` state is written only on
+   the main queue, the input queues lines instead of blocking, and a
+   "Running / Stop" badge appears while a command executes. `ShellSession.cancel()`
+   sets a cooperative `CancellationFlag` that the interpreter polls between
+   pipeline stages (status 130), and the flag resets at the start of every
+   line so a cancelled command cannot poison the next one.
+3. **A failed launch only produced an alert.** A profile that failed
+   validation gave no route to fix the offending field.
+   **Fixed:** Home and Profiles both validate before launching; an invalid
+   profile opens its editor instead, where the validator lists the problems.
+4. **The Profiles list had launch, duplicate and delete only by swipe.**
+   **Fixed:** each row has a context menu with Launch, Edit, Duplicate and
+   Delete, plus the leading swipe action for Launch. Swiping is now an
+   accelerator, not the only way in.
+5. **Settings was only behind a gear icon in the Home toolbar.**
+   **Fixed:** Home also shows a labelled Settings row with a one-line
+   description of what lives there.
+6. **The Files screen refreshed only in `onAppear`, so a `cd` or a command
+   that created files left the list stale.**
+   **Fixed:** it also refreshes when `scenePhase` becomes active; the editor
+   already refreshes on dismiss.
+7. **No empty-state guidance on Profiles or Files.**
+   **Fixed:** Files shows a `ContentUnavailableView` explaining the + button
+   and the terminal; Profiles keeps its built-in set (the model restores it
+   when the saved list is empty) and its empty list is therefore unreachable.
+   The duplicate `|| fs.currentDirectory == fs.home` condition in the Files
+   toolbar was removed too.
+
+## 8. Honest overall assessment
+
+The engine is in good shape: 144 tests pass, a 49-command journey runs
+correctly, and the five bugs this pass found are fixed and pinned by tests.
+The credential path is sound by construction (secrets only by Keychain
+reference, and redacted from the transcript before it is written).
+
+The **application** is unverified. It has never been compiled, never been
+launched, and never been looked at in a simulator. Calling it release-ready
+would be false. What stands between the current state and a shippable build is
+one Mac with Xcode, `xcodegen generate`, and the QA pass in §6 that this host
+cannot do.
+
+## 9. Remaining work, in priority order
+
+1. On a Mac: `brew install xcodegen`, `xcodegen generate`, build for a
+   simulator, and fix whatever the compiler reports. The SwiftUI layer passes
+   `swiftc -parse` on this host (so it is syntactically valid) but has never
+   been type-checked against the iOS SDK.
+2. Run the §6 scenarios on a simulator, then on a device.
+3. ~~Apply the seven UX fixes in §7~~ Done: all seven are implemented. They
+   still need to be confirmed by interaction on a simulator.
+4. Add the SwiftTerm-backed renderer if full-screen programs matter; the
+   current transcript view cannot host them.
+5. Push the repository to get the macOS CI job running; that is the cheapest
+   continuous proof that the app still compiles.

@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-macos:
+    name: Core (macOS, Swift 6)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.0.app || true
+
+      - name: Swift version
+        run: swift --version
+
+      - name: Build core
+        run: swift build --build-tests
+
+      - name: Run tests
+        run: swift test --parallel
+
+      - name: Smoke test the CLI
+        run: |
+          set -e
+          swift run termux-shell -c "echo hello | wc -w"
+          swift run termux-shell -c "mkdir -p a/b && cd a/b && pwd"
+          swift run termux-shell -c "printf 'b\na\n' > f.txt && cat f.txt | sort | head -n 1"
+
+  core-linux:
+    name: Core (Ubuntu, Swift 6)
+    runs-on: ubuntu-latest
+    container: swift:6.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Swift version
+        run: swift --version
+
+      - name: Build core
+        run: swift build --build-tests
+
+      - name: Run tests
+        run: swift test --parallel
+
+  app-ios:
+    name: iOS app (Xcode, simulator)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      - name: List available simulators
+        run: xcrun simctl list devices available | head -40
+
+      - name: Build the app for a simulator
+        run: |
+          xcodebuild \
+            -project Toish.xcodeproj \
+            -scheme Toish \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Run the unit tests on a simulator
+        run: |
+          xcodebuild \
+            -project Toish.xcodeproj \
+            -scheme Toish \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+
+  guard:
+    name: Platform guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fail on forbidden process primitives
+        run: |
+          # iOS has neither fork nor a usable posix_spawn. Any use of them
+          # outside an explicitly macOS-gated block is a device crash waiting
+          # to happen, so the build refuses it.
+          if grep -rn --include='*.swift' -E '\b(posix_spawn|fork)\s*\(' Sources/ App/ | grep -v 'macOS'; then
+            echo "::error::posix_spawn/fork found outside a macOS-only block"
+            exit 1
+          fi
+          echo "No forbidden process primitives."
+
+      - name: Fail on committed secrets
+        run: |
+          if grep -rn --include='*.json' --include='*.swift' -E 'sk-ant-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9]{32,}|ghp_[A-Za-z0-9]{20,}' . \
+             --exclude-dir=.git; then
+            echo "::error::A literal credential was committed"
+            exit 1
+          fi
+          echo "No literal credentials."
+
+      - name: Check every skill has frontmatter
+        run: |
+          # A skill carries `name` and `description` exactly once, in the YAML
+          # frontmatter, then a blank line and a level-1 heading.
+          fail=0
+          for f in .claude/skills/*/SKILL.md; do
+            [ "$(head -1 "$f")" = "---" ] || { echo "::error file=$f::missing frontmatter"; fail=1; }
+            [ "$(grep -c '^name:' "$f")" -eq 1 ] || { echo "::error file=$f::name must appear exactly once"; fail=1; }
+            [ "$(grep -c '^description:' "$f")" -eq 1 ] || { echo "::error file=$f::description must appear exactly once"; fail=1; }
+            [ "$(sed -n '4p' "$f")" = "---" ] || { echo "::error file=$f::frontmatter must close on line 4"; fail=1; }
+            [ -z "$(sed -n '5p' "$f")" ] || { echo "::error file=$f::line 5 must be blank"; fail=1; }
+            case "$(sed -n '6p' "$f")" in '# '*) ;; *) echo "::error file=$f::body must start with a heading on line 6"; fail=1;; esac
+          done
+          exit $fail
