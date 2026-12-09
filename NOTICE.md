@@ -8,6 +8,11 @@ it, because "inspired by" and "links code" are very different obligations.
 
 None yet. The core in `Sources/TermuxCore` is original work.
 
+### Interface and documentation iconography
+
+- **Apple SF Symbols**: system vector iconography used in `App/Views/` via `Image(systemName:)`.
+- **Lucide Icons** (https://lucide.dev, **ISC** licence): vector SVG icons used in `scripts/make_screens.py` for the documentation screen renders in `Docs/screens/`.
+
 ## Planned dependencies (not yet linked)
 
 ### SwiftTerm

@@ -151,10 +151,10 @@ private struct TerminalSessionView: View {
     private var keyBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                key("Tab", "⇥") { controller.complete() }
-                key("Up", "↑") { controller.recallPrevious() }
-                key("Down", "↓") { controller.recallNext() }
-                key("Escape", "⎋") { controller.cancelInput() }
+                symbolKey("Tab", systemImage: "arrow.right.to.line") { controller.complete() }
+                symbolKey("Up", systemImage: "arrow.up") { controller.recallPrevious() }
+                symbolKey("Down", systemImage: "arrow.down") { controller.recallNext() }
+                symbolKey("Escape", systemImage: "escape") { controller.cancelInput() }
                 key("Interrupt", "^C") {
                     controller.cancelInput()
                     controller.stop()
@@ -165,6 +165,18 @@ private struct TerminalSessionView: View {
             .padding(.vertical, 8)
         }
         .background(Color(uiColor: .secondarySystemBackground))
+    }
+
+    private func symbolKey(_ label: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.callout.weight(.medium))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color(uiColor: .systemBackground), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     private func key(_ label: String, _ title: String, action: @escaping () -> Void) -> some View {

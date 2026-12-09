@@ -70,6 +70,8 @@ struct SettingsView: View {
 struct LicencesView: View {
     private let entries: [(String, String)] = [
         ("Toish", "GPL-3.0. Original work."),
+        ("Apple SF Symbols", "Native iOS system iconography used throughout the app interface."),
+        ("Lucide Icons", "ISC License. Used as inline SVG vectors in documentation screen renders (lucide.dev)."),
         ("SwiftTerm (planned)", "MIT. Copyright Miguel de Icaza and the xterm.js authors."),
         ("Termux", "GPLv3 only, with Apache-2.0 for terminal-view and terminal-emulator. Reference only; no code is linked in this build."),
         ("iSH", "GPLv3 with an additional iOS covenant. Reference only; not linked."),

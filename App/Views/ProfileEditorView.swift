@@ -18,6 +18,21 @@ struct ProfileEditorView: View {
     @State private var secretDraft = ""
     @State private var secretNotice: String?
 
+    private static let presetIcons = [
+        "terminal",
+        "sparkles",
+        "curlybraces",
+        "cpu",
+        "chevron.left.forwardslash.chevron.right",
+        "network",
+        "server.rack",
+        "lock.shield",
+        "folder",
+        "doc.text",
+        "wrench.and.screwdriver",
+        "bolt",
+    ]
+
     enum Mode: String, CaseIterable {
         case form = "Form"
         case json = "JSON"
@@ -75,7 +90,23 @@ struct ProfileEditorView: View {
         Group {
             Section("Identity") {
                 TextField("Name", text: $profile.name)
-                TextField("SF Symbol", text: $profile.icon)
+                HStack {
+                    Image(systemName: profile.icon.isEmpty ? "terminal" : profile.icon)
+                        .foregroundStyle(model.theme.accent)
+                        .frame(width: 24)
+                    TextField("SF Symbol", text: $profile.icon)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Menu("Choose") {
+                        ForEach(Self.presetIcons, id: \.self) { symbol in
+                            Button {
+                                profile.icon = symbol
+                            } label: {
+                                Label(symbol, systemImage: symbol)
+                            }
+                        }
+                    }
+                }
                 TextField("Description", text: $profile.summary, axis: .vertical)
                 Picker("Kind", selection: $profile.kind) {
                     ForEach(Profile.Kind.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
