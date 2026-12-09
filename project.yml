@@ -18,6 +18,9 @@ settings:
 packages:
   TermuxCore:
     path: .
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm.git
+    exact: 1.21.0
 
 targets:
   Toish:
@@ -25,9 +28,15 @@ targets:
     platform: iOS
     sources:
       - path: App
+    resources:
+      - path: LICENSE
+      - path: NOTICE.md
+      - path: Docs/ThirdPartyLicenses
     dependencies:
       - package: TermuxCore
         product: TermuxCore
+      - package: SwiftTerm
+        product: SwiftTerm
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.toish.client

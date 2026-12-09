@@ -255,6 +255,26 @@ struct ProfileEditorView: View {
                 get: { profile.connection?.port ?? 22 },
                 set: { profile.connection = (profile.connection ?? ConnectionSettings()).with(port: $0) }
             ), in: 1...65535)
+            TextField("Pinned host key (ssh-ed25519 …)", text: Binding(
+                get: { profile.connection?.hostKey ?? "" },
+                set: { profile.connection = (profile.connection ?? ConnectionSettings()).with(hostKey: $0) }
+            ))
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            Text("Paste the server's full public host key. SSH refuses unpinned or changed keys.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            SecureField("SSH password", text: $secretDraft)
+            Button("Store SSH password in Keychain") { storeConnectionSecret() }
+                .disabled(secretDraft.count < 1)
+            if let reference = profile.connection?.credentialRef {
+                Label("Password stored securely (\(reference))", systemImage: "lock.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let secretNotice {
+                Text(secretNotice).font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -305,13 +325,34 @@ struct ProfileEditorView: View {
     /// The key itself never enters the profile, the JSON export or the
     /// transcript.
     private func storeSecret() {
-        let id = "profile-\(profile.id.uuidString.prefix(8))-\(Int(Date().timeIntervalSince1970))"
+        let id = "profile-\(profile.id.uuidString)-api"
         do {
+            let previousID = profile.api?.apiKey.flatMap(KeychainStore.id(from:))
             try KeychainStore.save(secretDraft, id: id)
             profile.api = (profile.api ?? APISettings())
                 .with(apiKey: KeychainStore.reference(for: id))
+            if let previousID, previousID != id { KeychainStore.delete(id: previousID) }
             secretDraft = ""
             secretNotice = "Stored in the Keychain as \(id)."
+            validate()
+        } catch {
+            secretNotice = "\(error)"
+        }
+    }
+
+    private func storeConnectionSecret() {
+        let id = "profile-\(profile.id.uuidString)-ssh"
+        do {
+            let previousReference = profile.connection?.credentialRef ?? profile.connection?.identity
+            let previousID = previousReference.flatMap(KeychainStore.id(from:))
+            try KeychainStore.save(secretDraft, id: id)
+            var connection = profile.connection ?? ConnectionSettings()
+            connection.authentication = .password
+            connection.credentialRef = KeychainStore.reference(for: id)
+            profile.connection = connection
+            if let previousID, previousID != id { KeychainStore.delete(id: previousID) }
+            secretDraft = ""
+            secretNotice = "SSH password stored in the Keychain."
             validate()
         } catch {
             secretNotice = "\(error)"
@@ -338,11 +379,12 @@ private extension APISettings {
 }
 
 private extension ConnectionSettings {
-    func with(host: String? = nil, user: String? = nil, port: Int? = nil) -> ConnectionSettings {
+    func with(host: String? = nil, user: String? = nil, port: Int? = nil, hostKey: String? = nil) -> ConnectionSettings {
         var copy = self
         if let host { copy.host = host }
         if let user { copy.user = user }
         if let port { copy.port = port }
+        if let hostKey { copy.hostKey = hostKey }
         return copy
     }
 }

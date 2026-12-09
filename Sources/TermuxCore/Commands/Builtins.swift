@@ -36,6 +36,7 @@ public enum Builtins {
         for command in ShellControl.all { registry.register(command) }
         for command in Network.all { registry.register(command) }
         AptCommands.install(into: registry)
+        registry.register(WasmCommand.command)
         registry.alias("dir", to: "ls")
         registry.alias("ll", to: "ls -l")
         registry.alias("la", to: "ls -a")

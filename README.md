@@ -7,8 +7,7 @@ inspired by Termux.
 trademark claim, and this project is not affiliated with or endorsed by the
 Termux project.
 
-Status: **the engine is implemented, tested and passing; the SwiftUI app target
-is written and syntactically valid but has not been built with Xcode yet**,
+Status: **the portable engine is implemented and tested; SSH, SwiftTerm, and WASI integrations are added. The SwiftUI app target is syntactically valid but has not been built with Xcode yet**,
 because no macOS machine was available. See [Verification](#verification) for
 exactly what was and was not executed.
 
@@ -53,7 +52,7 @@ no Xcode and no simulator, so no real capture exists yet.
 <tr>
 <td align="center"><img src="Docs/screens/files.png" width="200"><br><sub><b>Files</b><br>browse, preview, edit</sub></td>
 <td align="center"><img src="Docs/screens/sessions.png" width="200"><br><sub><b>Sessions</b><br>restored after a relaunch</sub></td>
-<td align="center"><sub>The terminal is a real VT grid:<br>cursor, scroll regions,<br>256-colour SGR, alternate<br>screen, and cursor-position<br>reports so a TUI does not hang.</sub></td>
+<td align="center"><sub>SwiftTerm renders terminal<br>output and accepts keystrokes;<br>shell commands still run<br>line-by-line without a PTY.</sub></td>
 </tr>
 </table>
 
@@ -94,31 +93,16 @@ The engine is real, not a mock, and it is tested:
   its honest equivalent: `cmd &` registers a cooperative job (`jobs`, `fg`,
   `bg`, `wait`), but a foreground command cannot be frozen mid-run — to stop
   it, Ctrl-Z / Stop cancels it cooperatively at the next pipeline checkpoint.
-- **`apt` installs script packages, not binaries.** Packages are JSON
-  manifests over HTTPS whose files are shell scripts only; a manifest that
-  references a binary is rejected before any download. Downloaded executables
+- **`apt` installs scripts and WASI modules, not native binaries.** Packages are JSON
+  manifests over HTTPS whose files are shell scripts or WebAssembly modules only; unsafe paths and unsupported file types are rejected before installation. Downloaded executables
   are forbidden on iOS (App Store 2.5.2), so this is by design, not a
   limitation to be fixed. The index is user-set: `apt set-index <https-url>`.
 - **No unlimited background execution.** iOS suspends the app within seconds of
   leaving the foreground. Sessions are *snapshotted and restored*, not run as
   daemons. A timeout that outlives the app is a remote profile's job.
-- The `wasm` and `external` backends are **declared and
-  capability-gated but not implemented in this build**. The app reports what the
-  device can really do and never offers a launch button for an engine it cannot
-  run. (Wasm is the legitimate route to "native" third-party code on iOS.)
-- **The `remote` (SSH) backend: the portable layer is implemented, the SSH
-  wire protocol is not.** A remote profile's request model, validation,
-  credential-reference handling (`keychain:<id>`, never a literal secret) and
-  result plumbing (stdout/stderr/exit code into the session) are written and
-  tested against a scripted transport. What is *not* in this build is a real
-  SSH client: no library speaks the SSH protocol on the wire yet, so a remote
-  profile cannot actually reach a host. Wiring one is a single
-  `RemoteTransport` conformance (`Sources/TermuxCore/Execution/RemoteTransport.swift`);
-  the candidates are `swift-nio-ssh` (maintained, big dependency tree) or a
-  minimal hand-rolled SSH-2 client (small, but security-critical and slow to
-  get right: KEX, host key verification, Ed25519/RSA signatures). Until one is
-  linked, the launcher reports honestly that the transport is missing instead
-  of failing with a socket timeout.
+- **WASI modules run in-process with WasmKit** on Apple platforms. `wasm <module.wasm> [args…]` runs a module stored in the app filesystem; it is interpreted, not a downloaded native executable. The `external` backend remains unavailable. Windows builds omit WasmKit because its dependency graph does not compile with the Windows Swift toolchain.
+- **SSH command execution is implemented with swift-nio-ssh** and validates a pinned server host key before authenticating. Password credentials are stored by Keychain reference. Current limitations: only password authentication and one-shot exec requests are supported; public-key/agent auth and interactive SSH PTY sessions (needed for remote vim/tmux) are not implemented.
+
 - A single long command cannot be interrupted mid-way: the interpreter is
   synchronous and checks a cooperative flag between pipeline stages. The UI says
   so, and labels the button accordingly rather than pretending otherwise.
@@ -173,7 +157,7 @@ Sources/TermuxCore/           portable core, no UIKit
   Commands/                   the 62 builtins (plus 4 job-control commands in Shell/)
   Execution/                  BackendCapability, ProfileLauncher, RemoteTransport, RemoteLauncher
 Sources/TermuxShellCLI/       headless driver for tests and CI
-Tests/TermuxCoreTests/        198 unit and end-to-end tests
+Tests/TermuxCoreTests/        200 unit and end-to-end tests
 App/                          SwiftUI app (iOS target, built in Xcode)
   Views/                      Home, Terminal, Profiles, Editor, Files, Sessions
 Docs/ARCHITECTURE.md          research, feasibility, roadmap
@@ -193,7 +177,7 @@ swift run termux-shell -c "printf 'b\na\n' > f | cat f | sort"
 ```
 
 Measured on the development host (Windows 11, Swift 6.4.3, MSVC 14.44):
-**198 tests, 0 failures**, 56 Swift files, 11,514 lines.
+**200 tests, 0 failures**, 56 Swift files, 11,514 lines.
 
 On Windows, Swift needs the MSVC environment and `SDKROOT` set, which is what
 `scripts/build-windows.cmd` does; without them `swift build` fails at manifest
@@ -237,7 +221,7 @@ built it must say so.
 
 **Executed and observed:**
 
-- 198 unit and end-to-end tests, 0 failures (158 core/shell/profile/screen tests + 25 remote-backend tests + 15 shell-enhancement tests).
+- 200 unit and end-to-end tests, 0 failures (159 core/shell/profile/screen tests + 26 remote-backend tests + 15 shell-enhancement tests).
 - A scripted journey through the real CLI covering navigation, file operations,
   pipelines, redirections, environment, aliases, history and `exit`.
 - A structure checker over all 56 Swift files: no `fork`, no `posix_spawn`, no
@@ -304,10 +288,10 @@ in `NOTICE.md`.
 | Project | Licence | Used how |
 | --- | --- | --- |
 | Termux (`termux-app`, `termux-packages`, `proot-distro`) | GPLv3 only, Apache-2.0 for `terminal-view` and `terminal-emulator` | functional reference, **no code linked** |
-| SwiftTerm | MIT | planned renderer, not linked |
+| SwiftTerm | MIT | linked terminal renderer and keyboard input |
 | iSH | GPLv3 + an additional iOS covenant | reference only, not linked |
 | ios_system | BSD-3-Clause | optional backend candidate, not linked |
-| WasmKit | MIT | optional backend candidate, not linked |
+| WasmKit | MIT | linked WASI runtime on Apple platforms |
 | WAMR | Apache-2.0 | evaluated, iOS not documented as supported |
 
 Because this project is GPL-3.0 and Termux is GPLv3, the licences are compatible;
@@ -321,9 +305,9 @@ no Termux source is included, so no Termux copyright notice is reproduced.
 | 2 | Portable core: tokenizer, parser, interpreter, VFS, 66 commands | done, tested |
 | 3 | Profile system: model, validation, import/export, launcher | done, tested |
 | 4 | SwiftUI app: five tabs, terminal, file manager, editor | written, never built |
-| 5 | SwiftTerm rendering for full-screen programs | next |
-| 6 | WasmKit backend | planned |
-| 7 | SSH backend: portable layer done (tested); wire protocol needs a transport | in progress |
+| 5 | SwiftTerm rendering and keyboard input | implemented; shell remains line-oriented without a PTY |
+| 6 | WasmKit WASI backend | implemented for Apple platforms; needs Xcode/device verification |
+| 7 | SSH via swift-nio-ssh | password + pinned host key + exec implemented; key auth and PTY remain |
 | 8 | Device testing and App Store compatibility pass | needs hardware |
 
 ## Contributing

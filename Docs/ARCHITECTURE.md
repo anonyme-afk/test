@@ -1,7 +1,7 @@
 # Architecture and feasibility analysis
 
-Status: research complete, core implemented, device build pending a Mac.
-Date: 2026-12-07.
+Status: core, password SSH exec, SwiftTerm rendering/input, and Apple-platform WASI integration implemented; iOS build and device validation still require a Mac.
+Date: 2026-12-10.
 
 This document answers the seven questions the brief asked for, with the
 licence and capability facts checked against the upstream repositories.
@@ -172,14 +172,12 @@ real process tree exists and `tmux`/`screen` can hold the session.
 | 2 | Portable core: tokenizer, parser, interpreter, VFS, 57 commands | **Done, tested** |
 | 3 | Profile system: model, validation, import/export, launcher | **Done, tested** |
 | 4 | SwiftUI app: 6 sections, terminal, file manager, editor | **Done, not yet compiled on a Mac** |
-| 5 | SwiftTerm rendering + real PTY-less emulation of cursor addressing | Next |
-| 6 | WasmKit backend | Next |
-| 7 | SSH backend (swift-nio-ssh) | Next |
+| 5 | SwiftTerm terminal rendering and keyboard input | Implemented; shell is still line-oriented without a PTY |
+| 6 | WasmKit WASI backend | Implemented for Apple platforms; needs iOS build/runtime verification |
+| 7 | SSH via swift-nio-ssh | Password + pinned host key + exec implemented; key auth and PTY remain |
 | 8 | Device testing, App Store compatibility pass | Needs hardware |
 
-The verification honestly available on this machine is: the core compiles and
-its tests pass, under whichever Swift toolchain the host has. The iOS app
-target needs Xcode, so CI is the place that proves it builds.
+Windows verification covers portable core compilation and tests. The iOS app and Apple-only WasmKit dependency still need an Xcode build and device/simulator validation on macOS.
 
 ## 8. First prototype experiments
 

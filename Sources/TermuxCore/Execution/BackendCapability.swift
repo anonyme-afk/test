@@ -26,38 +26,41 @@ public struct BackendCapability: Sendable, Hashable {
 
     /// The honest capabilities of a stock, non-jailbroken iOS install.
     ///
-    /// `external` is reported unavailable because a sandboxed iOS app cannot
-    /// `fork`/`exec` an arbitrary binary, and App Review rejects downloading
-    /// executables. `remote` and `wasm` are reported as requiring setup
-    /// because their transports are not compiled into this build; the UI must
-    /// not offer them as if they worked.
+    /// `external` remains unavailable until an external process launcher is
+    /// actually implemented (including on macOS). `remote` and `wasm` reflect
+    /// whether their transport/runtime is compiled into this platform build.
     public static func current(
         platform: Platform = .detect(),
         hasRemoteTransport: Bool = false
     ) -> [BackendCapability] {
+        #if canImport(WasmKit)
+        let wasmCapability = BackendCapability(backend: .wasm, availability: .available, detail: "WASI programs run in-process inside the app sandbox.")
+        #else
+        let wasmCapability = BackendCapability(backend: .wasm, availability: .requiresSetup, detail: "WasmKit is not included in this platform build.")
+        #endif
         let remoteCapability = hasRemoteTransport
-            ? BackendCapability(backend: .remote, availability: .available, detail: "SSH transport wired.")
+            ? BackendCapability(backend: .remote, availability: .available, detail: "Password SSH with a pinned host key; commands use exec channels.")
             : BackendCapability(backend: .remote, availability: .requiresSetup, detail: "SSH transport is not compiled into this build.")
 
         switch platform {
         case .iOS:
             return [
                 BackendCapability(backend: .builtin, availability: .available, detail: "Runs in-process. No setup."),
-                BackendCapability(backend: .wasm, availability: .requiresSetup, detail: "WebAssembly support is not compiled into this build."),
+                wasmCapability,
                 remoteCapability,
                 BackendCapability(backend: .external, availability: .unavailable, detail: "iOS forbids spawning unsigned executables."),
             ]
         case .macOS:
             return [
                 BackendCapability(backend: .builtin, availability: .available, detail: "Runs in-process. No setup."),
-                BackendCapability(backend: .wasm, availability: .requiresSetup, detail: "WebAssembly support is not compiled into this build."),
+                wasmCapability,
                 remoteCapability,
-                BackendCapability(backend: .external, availability: .available, detail: "Local processes are permitted here."),
+                BackendCapability(backend: .external, availability: .unavailable, detail: "The external process launcher is not implemented."),
             ]
         case .other:
             return [
                 BackendCapability(backend: .builtin, availability: .available, detail: "Runs in-process. No setup."),
-                BackendCapability(backend: .wasm, availability: .requiresSetup, detail: "WebAssembly support is not compiled into this build."),
+                wasmCapability,
                 remoteCapability,
                 BackendCapability(backend: .external, availability: .unavailable, detail: "Not supported on this platform."),
             ]

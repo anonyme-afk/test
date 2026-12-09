@@ -36,6 +36,8 @@ final class AppModel: ObservableObject {
 
         self.filesystem = LocalFileSystem(root: root)
         self.store = SessionStore(directory: support)
+        self.remoteTransport = NIOSSHRemoteTransport()
+        self.capabilities = BackendCapability.current(hasRemoteTransport: true)
 
         // A background refresh asks the model to flush; the observer is
         // installed once and lives as long as the model.
@@ -133,8 +135,8 @@ final class AppModel: ObservableObject {
                 session.redactor = SecretRedactor(secrets: secrets)
             }
             if profile.backend == .remote,
-               let identity = profile.connection?.identity,
-               let secretID = KeychainStore.id(from: identity) {
+               let reference = profile.connection?.credentialRef ?? profile.connection?.identity,
+               let secretID = KeychainStore.id(from: reference) {
                 session.remoteCredential = try? KeychainStore.read(id: secretID)
             }
             sessions.insert(session, at: 0)

@@ -94,6 +94,18 @@ final class RemoteTransportTests: XCTestCase {
         XCTAssertEqual(request.command, "df -h")
     }
 
+    func testPasswordProfileIncludesCredentialReferenceAndPinnedHostKey() throws {
+        var profile = Profile(name: "password ssh", kind: .remote, backend: .remote)
+        profile.connection = ConnectionSettings(
+            host: "box.example.com", user: "deploy", authentication: .password,
+            credentialRef: "keychain:ssh-password", hostKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample"
+        )
+        let request = try ProfileLauncher.remoteRequest(for: profile)
+        XCTAssertEqual(request.auth, .password)
+        XCTAssertEqual(request.credentialRef, "keychain:ssh-password")
+        XCTAssertEqual(request.hostKey, profile.connection?.hostKey)
+    }
+
     func testRemoteRequestRejectsNonRemoteBackend() {
         let profile = Profile(name: "local", command: "ls")
         XCTAssertThrowsError(try ProfileLauncher.remoteRequest(for: profile))

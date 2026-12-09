@@ -38,6 +38,7 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
 
     /// Tab-completion suggestions for the current input.
     @Published private(set) var completionCandidates: [String] = []
+    @Published private(set) var terminalRevision: Int = 0
 
     /// Main-thread copy of the prompt. The view must not read
     /// `session.prompt` directly: the session is mutated on the worker queue.
@@ -56,6 +57,8 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
     private var pendingLines: [String] = []
 
     private var historyCursor: Int?
+    private var terminalChunks: [String] = []
+    private var pendingTerminalInput = ""
 
     init(session: ShellSession, rows: Int = 40, columns: Int = 200) {
         self.session = session
@@ -70,11 +73,65 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
     /// after a session is restored from disk.
     func replay() {
         screen.reset()
+        terminalChunks.removeAll(keepingCapacity: true)
         for entry in session.transcript {
-            screen.feed(entry.text)
+            if entry.stream != .input {
+                screen.feed(entry.text)
+                terminalChunks.append(entry.text)
+            }
         }
         syncSessionState()
+        if !session.exitRequested {
+            terminalChunks.append(session.prompt)
+        }
+        terminalRevision &+= 1
         revision &+= 1
+    }
+
+    func terminalOutputSnapshot() -> [String] { terminalChunks }
+
+    /// Full-screen terminal input uses a local line discipline for the
+    /// in-process shell. Remote commands are sent when Return is pressed.
+    func handleTerminalInput(_ data: ArraySlice<UInt8>) {
+        let bytes = Array(data)
+        if bytes == [27, 91, 65] || bytes == [27, 79, 65] {
+            recallPrevious()
+            pendingTerminalInput = input
+            return
+        }
+        if bytes == [27, 91, 66] || bytes == [27, 79, 66] {
+            recallNext()
+            pendingTerminalInput = input
+            return
+        }
+        let text = String(decoding: data, as: UTF8.self)
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 3: // Ctrl-C
+                pendingTerminalInput = ""
+                input = ""
+                stop()
+            case 8, 127: // Backspace
+                if !pendingTerminalInput.isEmpty { pendingTerminalInput.removeLast() }
+                input = pendingTerminalInput
+            case 9: // Tab
+                input = pendingTerminalInput
+                complete()
+                pendingTerminalInput = input
+            case 10, 13: // Return
+                let line = pendingTerminalInput
+                pendingTerminalInput = ""
+                input = ""
+                if !line.trimmingCharacters(in: .whitespaces).isEmpty { enqueue(line) }
+            case 27: // Escape and cursor-key sequences are handled by SwiftTerm.
+                break
+            default:
+                if !CharacterSet.controlCharacters.contains(scalar) {
+                    pendingTerminalInput.unicodeScalars.append(scalar)
+                    input = pendingTerminalInput
+                }
+            }
+        }
     }
 
     /// Copies the session fields the UI shows into published properties.
@@ -135,7 +192,10 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
                 let text = entry.text
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
+                    guard entry.stream != .input else { return }
                     self.screen.feed(text)
+                    self.terminalChunks.append(text)
+                    self.terminalRevision &+= 1
                     self.revision &+= 1
                 }
             }
@@ -143,6 +203,10 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.syncSessionState()
+                if !self.session.exitRequested {
+                    self.terminalChunks.append(self.session.prompt)
+                    self.terminalRevision &+= 1
+                }
                 self.revision &+= 1
                 self.isRunning = false
                 self.onCommandFinished?()
@@ -199,6 +263,7 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
 
     func acceptCandidate(_ candidate: String) {
         replaceLastWord(with: candidate, addSpace: !candidate.hasSuffix("/"))
+        pendingTerminalInput = input
         completionCandidates = []
     }
 

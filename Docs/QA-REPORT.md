@@ -1,10 +1,8 @@
 # QA report
 
-Date: 2026-12-09.
+Date: 2026-12-10.
 Scope: functional and UX testing of the Toish core and the iOS app sources.
-Verdict: **the core is tested and passing (198 tests); the SwiftUI layer is
-type-checked by the Swift parser but has never been built with Xcode or run on
-a device or simulator, because this host has no Xcode.**
+Verdict: **the portable core builds and its 200 tests pass on Windows; new iOS integrations parse but the app has not been built with Xcode or run on a device/simulator because this host has no Xcode.**
 
 ---
 
@@ -166,8 +164,8 @@ All five are covered by regression tests so they cannot come back silently.
 
 | Metric | Value |
 | --- | --- |
-| Test functions | 198 (158 core + 25 remote-backend + 15 shell-enhancement tests) |
-| Result | **198 passed, 0 failed** |
+| Test functions | 200 (159 core + 26 remote-backend + 15 shell-enhancement tests) |
+| Result | **200 passed, 0 failed** |
 | Files under test | 56 Swift files (core, CLI, app, tests), 11,514 lines |
 | Commands implemented | 66 (62 in `Commands/` + 4 job-control commands in `Shell/JobControl.swift`) |
 | Structure checker | 56 files checked, 0 problems |
@@ -273,7 +271,7 @@ interaction, because no simulator is available on this host.
 
 ## 8. Honest overall assessment
 
-The engine is in good shape: 198 tests pass, a 49-command journey runs
+The engine is in good shape: 200 tests pass, a 49-command journey runs
 correctly, and the five bugs this pass found are fixed and pinned by tests.
 The credential path is sound by construction (secrets only by Keychain
 reference, and redacted from the transcript before it is written).
@@ -286,20 +284,17 @@ cannot do.
 
 ## 9. Remaining work, in priority order
 
-1. On a Mac: `brew install xcodegen`, `xcodegen generate`, build for a
-   simulator, and fix whatever the compiler reports. The SwiftUI layer passes
-   `swiftc -parse` on this host (so it is syntactically valid) but has never
-   been type-checked against the iOS SDK.
-2. Run the §6 scenarios on a simulator, then on a device.
-3. ~~Apply the seven UX fixes in §7~~ Done: all seven are implemented. They
-   still need to be confirmed by interaction on a simulator.
-4. Add the SwiftTerm-backed renderer if full-screen programs matter; the
-   current transcript view cannot host them.
-5. Push the repository to get the macOS CI job running; that is the cheapest
-   continuous proof that the app still compiles.
-6. Pick a transport for the remote backend (see §5 addendum) and implement one
-   `RemoteTransport` conformance (e.g. `swift-nio-ssh`); the portable layer and
-   tests are in place and do not need to change.
-7. Add the WasmKit backend (`Profile.Backend.wasm`) for running third-party
-   WASI-compiled CLI tools in-process inside the iOS sandbox without JIT or
-   `fork()`.
+1. On a Mac, generate the Xcode project and build/test the iOS app with Xcode 16. The Windows host cannot type-check UIKit/SwiftTerm or WasmKit against the iOS SDK.
+2. Exercise SSH against a real server and WASI against a real module on a simulator/device. Windows only verified the portable core and mock SSH transport.
+3. For an IPA, configure Apple signing credentials and produce a device archive on macOS. This repository does not yet have a validated signed build.
+4. Add SSH public-key/agent authentication and interactive PTY sessions if remote terminal apps such as vim/tmux are required.
+5. Add WASI runtime fuel/time and memory limits before treating untrusted modules as safe to run.
+
+
+## 6. Integration pass (2026-12-10)
+
+- Added `swift-nio-ssh` transport with password authentication, pinned host-key verification, bounded command output, and cancellation cleanup. SSH public-key/agent auth and interactive PTY are not implemented.
+- Added SwiftTerm v1.21.0 (the compatible 1.x line for the project’s Xcode 16 / Swift 6.0 baseline) as the iOS terminal renderer and keyboard event source. The integrated shell remains line-oriented; full-screen programs requiring a PTY are not supported.
+- Added WasmKit WASI command support for Apple builds. Windows excludes WasmKit due to a dependency compile failure on the Windows toolchain; no Xcode/iOS build was possible on this host.
+- Fixed package installation preserving binary `.wasm` bytes and rejecting unsafe manifest paths.
+- `swiftc -parse` passed for app, core, and test Swift sources; Xcode type checking, simulator/device behavior, and IPA signing remain unverified.

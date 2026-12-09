@@ -4,18 +4,24 @@ This project is licensed under GPL-3.0 (see `LICENSE`). It reuses or studies
 the following works. Each entry states what this repository actually does with
 it, because "inspired by" and "links code" are very different obligations.
 
-## Linked at build time
+## Linked dependencies
 
-None yet. The core in `Sources/TermuxCore` is original work.
+- **swift-nio-ssh / SwiftNIO** — Apache-2.0; SSH transport and networking.
+- **SwiftTerm** — MIT; terminal view and input event handling.
+- **WasmKit** — MIT runtime; WASI module execution on Apple builds.
+- **swift-system** — Apache-2.0; system interfaces used by WasmKit.
+- **swift-argument-parser** — Apache-2.0 with Runtime Library Exception; WasmKit dependency.
+
+The core in `Sources/TermuxCore` is original work. Full license and notice texts for the resolved Swift packages are bundled under `Docs/ThirdPartyLicenses` and are shown in the app’s Licences screen.
 
 ### Interface and documentation iconography
 
 - **Apple SF Symbols**: system vector iconography used in `App/Views/` via `Image(systemName:)`.
 - **Lucide Icons** (https://lucide.dev, **ISC** licence): vector SVG icons used in `scripts/make_screens.py` for the documentation screen renders in `Docs/screens/`.
 
-## Planned dependencies (not yet linked)
+## Dependency details
 
-### SwiftTerm
+### SwiftTerm (linked; pinned to v1.21.0 for the Xcode 16 / Swift 6.0 baseline)
 
 - URL: https://github.com/migueldeicaza/SwiftTerm
 - Licence: MIT
@@ -33,7 +39,7 @@ None yet. The core in `Sources/TermuxCore` is original work.
   licence, libssh2 BSD-3, TeX components GPL).
 - Use: optional backend for BSD-compatible Unix tools.
 
-### WasmKit
+### WasmKit (linked on Apple platforms)
 
 - URL: https://github.com/swiftwasm/WasmKit
 - Licence: MIT for the runtime; Apache-2.0 with Runtime Library Exception for
@@ -81,11 +87,4 @@ None yet. The core in `Sources/TermuxCore` is original work.
 
 ## Attribution obligations for a release
 
-Before publishing binaries:
-
-1. Include this file and `LICENSE` in the app bundle and in the About screen.
-2. For each linked dependency, copy its own licence text verbatim into the
-   bundle, not a summary.
-3. Keep copyright lines intact in any vendored source.
-4. If any Termux source is ever vendored, the whole app must remain GPLv3, and
-   the Termux notice must be preserved.
+The app target bundles `LICENSE`, this notice, and the dependency license texts in `Docs/ThirdPartyLicenses`; the Licences screen displays them. Preserve these files and copyright notices in every app distribution. If any Termux source is ever vendored, preserve its notice and keep the whole app GPLv3.

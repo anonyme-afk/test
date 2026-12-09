@@ -23,7 +23,8 @@ public enum Network {
     public struct HTTPResponse: Sendable {
         public var status: Int
         public var headers: [String: String]
-        public var body: String
+        public var data: Data
+        public var body: String { String(decoding: data, as: UTF8.self) }
     }
 
     /// A small synchronous HTTP client built on URLSession so it can be used
@@ -58,7 +59,7 @@ public enum Network {
                 box.result = .success(HTTPResponse(
                     status: http?.statusCode ?? 0,
                     headers: headers,
-                    body: String(decoding: data ?? Data(), as: UTF8.self)
+                    data: data ?? Data()
                 ))
             }.resume()
 

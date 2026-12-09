@@ -163,6 +163,13 @@ final class BackendCapabilityTests: XCTestCase {
         XCTAssertEqual(external?.availability, .unavailable)
     }
 
+    func testExternalLauncherIsUnavailableOnEveryPlatformUntilImplemented() {
+        for platform in [BackendCapability.Platform.iOS, .macOS, .other] {
+            let external = BackendCapability.current(platform: platform).first { $0.backend == .external }
+            XCTAssertEqual(external?.availability, .unavailable)
+        }
+    }
+
     func testBuiltinIsAlwaysAvailable() {
         for platform in [BackendCapability.Platform.iOS, .macOS, .other] {
             let capability = BackendCapability.current(platform: platform).first { $0.backend == .builtin }

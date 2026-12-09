@@ -55,6 +55,8 @@ public struct RemoteRequest: Codable, Hashable, Sendable {
     /// A `keychain:<id>` reference to the password or private key. Never the
     /// secret itself.
     public var credentialRef: String?
+    /// Pinned OpenSSH host public key. SSH clients must reject an unpinned host.
+    public var hostKey: String?
     /// The command line to run on the host. Empty means "interactive shell",
     /// which only a transport that can keep a channel open can serve.
     public var command: String
@@ -66,6 +68,7 @@ public struct RemoteRequest: Codable, Hashable, Sendable {
         user: String,
         auth: AuthMethod = .password,
         credentialRef: String? = nil,
+        hostKey: String? = nil,
         command: String = "",
         requestID: UUID = UUID()
     ) {
@@ -74,6 +77,7 @@ public struct RemoteRequest: Codable, Hashable, Sendable {
         self.user = user
         self.auth = auth
         self.credentialRef = credentialRef
+        self.hostKey = hostKey
         self.command = command
         self.requestID = requestID
     }

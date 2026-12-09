@@ -198,22 +198,35 @@ public struct APISettings: Codable, Hashable, Sendable {
 
 /// SSH target description. Credentials are Keychain references.
 public struct ConnectionSettings: Codable, Hashable, Sendable {
+    public enum Authentication: String, Codable, Sendable, CaseIterable {
+        case password
+        case publicKey
+        case agent
+    }
+
     public var host: String
     public var port: Int
     public var user: String
+    public var authentication: Authentication
     public var identity: String?
+    public var credentialRef: String?
     public var remoteCommand: String?
+    /// Full OpenSSH host public key used for strict server identity pinning.
+    public var hostKey: String?
 
-    public init(host: String = "", port: Int = 22, user: String = "", identity: String? = nil, remoteCommand: String? = nil) {
+    public init(host: String = "", port: Int = 22, user: String = "", authentication: Authentication = .password, identity: String? = nil, credentialRef: String? = nil, remoteCommand: String? = nil, hostKey: String? = nil) {
         self.host = host
         self.port = port
         self.user = user
+        self.authentication = authentication
         self.identity = identity
+        self.credentialRef = credentialRef
         self.remoteCommand = remoteCommand
+        self.hostKey = hostKey
     }
 
     private enum CodingKeys: String, CodingKey {
-        case host, port, user, identity, remoteCommand
+        case host, port, user, authentication, identity, credentialRef, remoteCommand, hostKey
     }
 
     /// Tolerant decoding: a hand-written or older profile may omit a field,
@@ -223,8 +236,11 @@ public struct ConnectionSettings: Codable, Hashable, Sendable {
         host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
         port = try c.decodeIfPresent(Int.self, forKey: .port) ?? 22
         user = try c.decodeIfPresent(String.self, forKey: .user) ?? ""
+        authentication = try c.decodeIfPresent(Authentication.self, forKey: .authentication) ?? .password
         identity = try c.decodeIfPresent(String.self, forKey: .identity)
+        credentialRef = try c.decodeIfPresent(String.self, forKey: .credentialRef)
         remoteCommand = try c.decodeIfPresent(String.self, forKey: .remoteCommand)
+        hostKey = try c.decodeIfPresent(String.self, forKey: .hostKey)
     }
 }
 

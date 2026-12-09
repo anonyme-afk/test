@@ -98,7 +98,7 @@ public struct ProfileLauncher {
         }
 
         switch profile.backend {
-        case .builtin:
+        case .builtin, .wasm:
             let env = environment(for: profile, base: [:])
             let session = ShellSession(
                 title: profile.name,
@@ -110,6 +110,9 @@ public struct ProfileLauncher {
             try? filesystem.changeDirectory(to: directory)
             if let script = profile.startupScript, !script.isEmpty {
                 session.note("startup: \(script)")
+            }
+            if profile.backend == .wasm {
+                session.note("WASI is ready. Run `wasm <module.wasm> [arguments…]` to execute a module.")
             }
             return session
         case .remote:
@@ -127,7 +130,7 @@ public struct ProfileLauncher {
                 )
             }
             throw LaunchError.notImplemented(profile.backend)
-        case .wasm, .external:
+        case .external:
             throw LaunchError.notImplemented(profile.backend)
         }
     }

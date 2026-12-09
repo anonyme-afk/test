@@ -51,7 +51,6 @@ struct TerminalPane: View {
 private struct TerminalSessionView: View {
     @EnvironmentObject private var model: AppModel
     @StateObject private var controller: TerminalController
-    @FocusState private var inputFocused: Bool
 
     init(session: ShellSession) {
         _controller = StateObject(wrappedValue: TerminalController(session: session))
@@ -59,8 +58,11 @@ private struct TerminalSessionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalScreenView(
+            SwiftTermScreenView(
                 controller: controller,
+                revision: controller.terminalRevision,
+                input: controller.input,
+                prompt: controller.promptText,
                 fontSize: model.fontSize,
                 theme: model.theme
             )
@@ -71,7 +73,6 @@ private struct TerminalSessionView: View {
             }
 
             Divider()
-            inputBar
             keyBar
         }
         .background(model.theme.background)
@@ -84,7 +85,6 @@ private struct TerminalSessionView: View {
                 // MainActor hop keeps that true if the queue ever changes.
                 Task { @MainActor in model.persist(session) }
             }
-            inputFocused = true
         }
     }
 
@@ -114,7 +114,6 @@ private struct TerminalSessionView: View {
                 ForEach(controller.completionCandidates.prefix(40), id: \.self) { candidate in
                     Button(candidate) {
                         controller.acceptCandidate(candidate)
-                        inputFocused = true
                     }
                     .font(.system(.caption, design: .monospaced))
                     .padding(.horizontal, 10)
@@ -129,35 +128,15 @@ private struct TerminalSessionView: View {
         .background(model.theme.background)
     }
 
-    private var inputBar: some View {
-        HStack(spacing: 6) {
-            Text(controller.prompt)
-                .font(.system(size: model.fontSize, design: .monospaced))
-                .foregroundStyle(model.theme.accent)
-                .lineLimit(1)
-
-            TextField("Command", text: $controller.input)
-                .font(.system(size: model.fontSize, design: .monospaced))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.go)
-                .focused($inputFocused)
-                .onSubmit { controller.submit() }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-    }
-
     private var keyBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                symbolKey("Tab", systemImage: "arrow.right.to.line") { controller.complete() }
-                symbolKey("Up", systemImage: "arrow.up") { controller.recallPrevious() }
-                symbolKey("Down", systemImage: "arrow.down") { controller.recallNext() }
-                symbolKey("Escape", systemImage: "escape") { controller.cancelInput() }
+                symbolKey("Tab", systemImage: "arrow.right.to.line") { controller.handleTerminalInput([9][...]) }
+                symbolKey("Up", systemImage: "arrow.up") { controller.handleTerminalInput([27, 91, 65][...]) }
+                symbolKey("Down", systemImage: "arrow.down") { controller.handleTerminalInput([27, 91, 66][...]) }
+                symbolKey("Escape", systemImage: "escape") { controller.handleTerminalInput([27][...]) }
                 key("Interrupt", "^C") {
-                    controller.cancelInput()
-                    controller.stop()
+                    controller.handleTerminalInput([3][...])
                 }
                 key("Clear", "clear") { controller.run("clear") }
             }

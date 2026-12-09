@@ -73,11 +73,14 @@ final class AptTests: XCTestCase {
     }
 
     func testTextFileNameRules() {
-        XCTAssertTrue(AptCommands.isTextFileName("tool.sh"))
-        XCTAssertTrue(AptCommands.isTextFileName("README.txt"))
-        XCTAssertTrue(AptCommands.isTextFileName("gitstatus"))
-        XCTAssertFalse(AptCommands.isTextFileName("tool.bin"))
-        XCTAssertFalse(AptCommands.isTextFileName("lib.dylib"))
-        XCTAssertFalse(AptCommands.isTextFileName("payload.tar.gz"))
+        XCTAssertTrue(AptCommands.isInstallableFileName("tool.sh"))
+        XCTAssertTrue(AptCommands.isInstallableFileName("README.txt"))
+        XCTAssertTrue(AptCommands.isInstallableFileName("gitstatus"))
+        XCTAssertTrue(AptCommands.isInstallableFileName("python.wasm"))
+        XCTAssertFalse(AptCommands.isInstallableFileName("tool.bin"))
+        XCTAssertFalse(AptCommands.isInstallableFileName("lib.dylib"))
+        XCTAssertFalse(AptCommands.isInstallableFileName("payload.tar.gz"))
+        XCTAssertFalse(AptCommands.isInstallableFileName("../escape.sh"))
+        XCTAssertFalse(AptCommands.isInstallableFileName("..\\escape.wasm"))
     }
 }

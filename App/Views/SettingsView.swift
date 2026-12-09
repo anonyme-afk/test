@@ -68,26 +68,56 @@ struct SettingsView: View {
 }
 
 struct LicencesView: View {
-    private let entries: [(String, String)] = [
-        ("Toish", "GPL-3.0. Original work."),
-        ("Apple SF Symbols", "Native iOS system iconography used throughout the app interface."),
-        ("Lucide Icons", "ISC License. Used as inline SVG vectors in documentation screen renders (lucide.dev)."),
-        ("SwiftTerm (planned)", "MIT. Copyright Miguel de Icaza and the xterm.js authors."),
-        ("Termux", "GPLv3 only, with Apache-2.0 for terminal-view and terminal-emulator. Reference only; no code is linked in this build."),
-        ("iSH", "GPLv3 with an additional iOS covenant. Reference only; not linked."),
-        ("ios_system", "BSD-3-Clause, copyright Nicolas Holzschuch. Optional backend candidate; not linked."),
-        ("WasmKit", "MIT, copyright the SwiftWasm project. Optional backend candidate; not linked."),
+    private let entries: [(String, String, String?)] = [
+        ("Toish", "GPL-3.0. Original work.", "Toish-LICENSE.txt"),
+        ("Apple SF Symbols", "Native iOS system iconography.", nil),
+        ("Lucide Icons", "ISC; used in documentation renders.", nil),
+        ("SwiftTerm", "MIT; terminal rendering and keyboard input.", "SwiftTerm-LICENSE.txt"),
+        ("swift-nio-ssh", "Apache-2.0; SSH transport.", "swift-nio-ssh-LICENSE.txt"),
+        ("SwiftNIO", "Apache-2.0; networking.", "swift-nio-LICENSE.txt"),
+        ("SwiftNIO notices", "Upstream notices for bundled networking components.", "swift-nio-NOTICE.txt"),
+        ("Swift Crypto", "Apache-2.0; cryptographic primitives.", "swift-crypto-LICENSE.txt"),
+        ("Swift Crypto notices", "Upstream notices for bundled cryptographic components.", "swift-crypto-NOTICE.txt"),
+        ("swift-asn1", "Apache-2.0.", "swift-asn1-LICENSE.txt"),
+        ("swift-asn1 notices", "Upstream component notices.", "swift-asn1-NOTICE.txt"),
+        ("swift-system", "Apache-2.0.", "swift-system-LICENSE.txt"),
+        ("swift-atomics", "Apache-2.0.", "swift-atomics-LICENSE.txt"),
+        ("swift-collections", "Apache-2.0.", "swift-collections-LICENSE.txt"),
+        ("swift-argument-parser", "Apache-2.0 with Runtime Library Exception.", "swift-argument-parser-LICENSE.txt"),
+        ("WasmKit", "MIT; WASI runtime.", "WasmKit-LICENSE.txt"),
+        ("Termux", "GPLv3 reference only; no code linked." , nil),
+        ("iSH", "GPLv3 reference only; no code linked.", nil),
+        ("ios_system", "BSD-3-Clause reference only; not linked.", nil),
     ]
 
     var body: some View {
         List {
-            ForEach(entries, id: \.0) { name, text in
+            ForEach(entries, id: \.0) { name, text, licenseFile in
                 Section(name) {
                     Text(text).font(.caption)
+                    if let licenseFile {
+                        DisclosureGroup("Show license text") {
+                            Text(licenseText(licenseFile))
+                                .font(.system(.caption2, design: .monospaced))
+                                .textSelection(.enabled)
+                        }
+                    }
                 }
             }
         }
         .navigationTitle("Licences")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func licenseText(_ name: String) -> String {
+        let file = URL(fileURLWithPath: name)
+        guard let url = Bundle.main.url(
+            forResource: file.deletingPathExtension().lastPathComponent,
+            withExtension: file.pathExtension,
+            subdirectory: "ThirdPartyLicenses"
+        ), let text = try? String(contentsOf: url, encoding: .utf8) else {
+            return "The license text is included with the app distribution."
+        }
+        return text
     }
 }

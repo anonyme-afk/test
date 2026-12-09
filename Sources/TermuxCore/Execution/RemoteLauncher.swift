@@ -27,22 +27,18 @@ extension ProfileLauncher {
             throw RemoteRequest.RemoteError.unsupportedBackend(profile.backend.rawValue)
         }
         let connection = profile.connection ?? ConnectionSettings()
+        let legacyIdentity = connection.credentialRef == nil ? connection.identity : nil
+        let credentialRef = connection.credentialRef ?? connection.identity.flatMap { $0.hasPrefix("keychain:") ? $0 : nil }
         let auth: RemoteRequest.AuthMethod
-        let credentialRef: String?
-        switch connection.identity.map({ $0.trimmingCharacters(in: .whitespaces) }) {
-        case nil, "":
-            auth = .password
-            credentialRef = nil
-        case let ref? where ref.hasPrefix("keychain:"):
+        if legacyIdentity?.hasPrefix("keychain:") == true {
+            // Older profiles used `identity` for a keychain-backed private key.
             auth = .key
-            credentialRef = ref
-        case let raw?:
-            // An identity string that is not a keychain reference is treated
-            // as an agent identity comment; the actual key must come from a
-            // keychain item or the agent.
-            auth = .agent
-            credentialRef = nil
-            _ = raw
+        } else {
+            switch connection.authentication {
+            case .password: auth = .password
+            case .publicKey: auth = .key
+            case .agent: auth = .agent
+            }
         }
         let commandLine: String
         if profile.command.isEmpty {
@@ -58,6 +54,7 @@ extension ProfileLauncher {
             user: connection.user,
             auth: auth,
             credentialRef: credentialRef,
+            hostKey: connection.hostKey,
             command: commandLine
         )
         try request.validate()

@@ -21,11 +21,11 @@ import FoundationNetworking
 ///   "files": { "gitstatus": "https://example.org/pkgs/gitstatus.sh" } }
 /// ```
 ///
-/// Every file is text (a shell script). `apt install` downloads it, writes it
+/// Script files and WebAssembly modules are supported. `.wasm` files are data
+/// interpreted in-process; they are never marked executable. `apt install` writes them
 /// under `/pkg/<name>/`, and creates an alias `<entry> -> sh /pkg/<name>/<file>`
-/// so it runs like a command. A manifest that ships anything but `.sh`, `.txt`
-/// or extension-less text files is rejected, and every fetch goes through the
-/// same HTTPS-only client as `http`.
+/// and creates an alias for the script or WASI module. Native executables and
+/// archives are rejected, and every package URL must use HTTPS.
 ///
 /// The index itself is user-configured with `apt set-index <url>` and kept in
 /// the environment, so there is no hard-coded third-party server.
@@ -37,7 +37,7 @@ public enum AptCommands {
     public static func install(into registry: CommandRegistry) {
         registry.register(AnyShellCommand(
             name: "apt",
-            summary: "Install and manage script packages (HTTPS text only, no binaries).",
+            summary: "Install shell scripts and WASI modules from HTTPS package manifests.",
             usage: "apt update | list | install <name> | remove <name> | set-index <url> | index"
         ) { context, arguments in
             handle(context, arguments)
@@ -72,11 +72,10 @@ public enum AptCommands {
             guard (200..<300).contains(response.status) else {
                 return Builtins.Helpers.fail(context, "apt: index returned HTTP \(response.status)")
             }
-            guard let manifests = try? JSONDecoder().decode([PackageManifest].self, from: Data(response.body.utf8)) else {
+            guard let manifests = try? JSONDecoder().decode([PackageManifest].self, from: response.data) else {
                 return Builtins.Helpers.fail(context, "apt: index is not a JSON array of package manifests")
             }
-            let data = Data(response.body.utf8)
-            try context.filesystem.write(cachePath(context, "index.json"), data: data)
+            try context.filesystem.write(cachePath(context, "index.json"), data: response.data)
             context.io.stdout("apt: \(manifests.count) packages in index\n")
             return 0
         } catch {
@@ -114,6 +113,12 @@ public enum AptCommands {
         guard let manifest = manifests.first(where: { $0.name == name }) else {
             return Builtins.Helpers.fail(context, "apt: \(name): not in index (run: apt update)")
         }
+        guard isSafeName(manifest.name), !manifest.files.isEmpty,
+              manifest.files.keys.allSatisfy(isInstallableFileName),
+              manifest.entry.map({ isSafeName($0) && manifest.files[$0] != nil }) ?? true,
+              manifest.files.values.allSatisfy({ URL(string: $0)?.scheme?.lowercased() == "https" }) else {
+            return Builtins.Helpers.fail(context, "apt: \(name): invalid manifest (unsafe name/path, missing entry file, or non-HTTPS URL)")
+        }
         if isInstalled(context, name) {
             context.io.stdout("apt: \(name) is already installed (\(manifest.version))\n")
             return 0
@@ -124,20 +129,24 @@ public enum AptCommands {
         do {
             try context.filesystem.createDirectory(packageDir)
         } catch {
-            // An existing directory is fine; anything else stops the install.
+            return Builtins.Helpers.fail(context, "apt: cannot create package directory: \(error)")
+        }
+        var completed = false
+        defer {
+            if !completed { try? context.filesystem.remove(packageDir, recursive: true) }
         }
 
         for (fileName, urlString) in manifest.files.sorted(by: { $0.key < $1.key }) {
-            guard isTextFileName(fileName) else {
-                return Builtins.Helpers.fail(context, "apt: \(name): refuses '\(fileName)' (only text script files are installable on iOS)")
+            guard isInstallableFileName(fileName) else {
+                return Builtins.Helpers.fail(context, "apt: \(name): refuses '\(fileName)' (only text scripts and .wasm modules are installable)")
             }
             do {
                 let response = try client.get(urlString)
                 guard (200..<300).contains(response.status) else {
                     return Builtins.Helpers.fail(context, "apt: \(fileName): HTTP \(response.status)")
                 }
-                try context.filesystem.write(PathResolver.join(packageDir, fileName), data: Data(response.body.utf8))
-                context.io.stdout("apt: fetched \(fileName) (\(response.body.utf8.count) bytes)\n")
+                try context.filesystem.write(PathResolver.join(packageDir, fileName), data: response.data)
+                context.io.stdout("apt: fetched \(fileName) (\(response.data.count) bytes)\n")
             } catch {
                 return Builtins.Helpers.fail(context, "apt: \(fileName): \(error)")
             }
@@ -147,12 +156,14 @@ public enum AptCommands {
         // `source` runs a script file in the caller's context, which is the
         // closest the integrated shell has to executing a downloaded tool.
         if let entry = manifest.entry {
-            let scriptPath = PathResolver.join(packageDir, entry)
-            context.commandRegistry.alias(entry, to: "source \(scriptPath)")
+            let entryPath = PathResolver.join(packageDir, entry)
+            let target = entry.hasSuffix(".wasm") ? "wasm \"\(entryPath)\"" : "source \"\(entryPath)\""
+            context.commandRegistry.alias(entry, to: target)
             context.io.stdout("apt: installed \(name) \(manifest.version); run it with '\(entry)'\n")
         } else {
             context.io.stdout("apt: installed \(name) \(manifest.version)\n")
         }
+        completed = true
         return 0
     }
 
@@ -200,11 +211,15 @@ public enum AptCommands {
 
     // MARK: - Helpers
 
-    /// File names a package may ship: shell scripts and plain text only.
-    /// A manifest referencing anything else (a binary, a dylib, an archive)
-    /// is rejected before a single byte is fetched.
-    static func isTextFileName(_ name: String) -> Bool {
-        name.hasSuffix(".sh") || name.hasSuffix(".txt") || !name.contains(".")
+    static func isSafeName(_ name: String) -> Bool {
+        !name.isEmpty && name.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]*$", options: .regularExpression) != nil
+    }
+
+    /// Only simple relative file names are accepted; package manifests cannot
+    /// escape their directory with `..`, absolute paths, or Windows separators.
+    static func isInstallableFileName(_ name: String) -> Bool {
+        guard isSafeName(name), !name.contains("..") else { return false }
+        return name.hasSuffix(".sh") || name.hasSuffix(".txt") || name.hasSuffix(".wasm") || !name.contains(".")
     }
 
     static func cachePath(_ context: ShellContext, _ file: String) -> String {

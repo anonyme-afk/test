@@ -1,6 +1,31 @@
 // swift-tools-version:5.9
 import PackageDescription
 
+var packageDependencies: [Package.Dependency] = [
+    .package(url: "https://github.com/apple/swift-nio-ssh.git", .upToNextMinor(from: "0.12.0")),
+    .package(url: "https://github.com/apple/swift-nio.git", from: "2.81.0"),
+]
+var coreDependencies: [Target.Dependency] = [
+    .product(name: "NIOSSH", package: "swift-nio-ssh"),
+    .product(name: "NIOCore", package: "swift-nio"),
+    .product(name: "NIOPosix", package: "swift-nio"),
+]
+
+#if !os(Windows)
+packageDependencies += [
+    .package(url: "https://github.com/swiftwasm/WasmKit.git", .upToNextMinor(from: "0.2.0")),
+    .package(url: "https://github.com/apple/swift-system.git", from: "1.4.0"),
+    // WasmKit's CLI dependency remains on this compatible release; 1.8.x
+    // uses symlinked plugin sources which cannot be checked out on Windows.
+    .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.5.1"),
+]
+coreDependencies += [
+    .product(name: "WasmKit", package: "WasmKit"),
+    .product(name: "WasmKitWASI", package: "WasmKit"),
+    .product(name: "SystemPackage", package: "swift-system"),
+]
+#endif
+
 let package = Package(
     name: "TermuxCore",
     platforms: [
@@ -11,9 +36,11 @@ let package = Package(
         .library(name: "TermuxCore", targets: ["TermuxCore"]),
         .executable(name: "termux-shell", targets: ["TermuxShellCLI"]),
     ],
+    dependencies: packageDependencies,
     targets: [
         .target(
             name: "TermuxCore",
+            dependencies: coreDependencies,
             path: "Sources/TermuxCore"
         ),
         .executableTarget(
