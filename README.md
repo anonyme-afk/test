@@ -37,6 +37,26 @@ rendering and the shell UX. The process model has to be replaced.
 Toish replaces it with an **in-process POSIX-like interpreter** written in
 Swift. That is the honest core of this project.
 
+## Screens
+
+Five tabs plus a Settings sheet. These renders are **mockups of the real
+layout, colours and copy taken from the SwiftUI sources** (`scripts/make_screens.py`
+produces them), not screenshots: this project was built on a Windows host with
+no Xcode and no simulator, so no real capture exists yet.
+
+<table>
+<tr>
+<td align="center"><img src="Docs/screens/home.png" width="200"><br><sub><b>Home</b><br>quick start, engines, sessions</sub></td>
+<td align="center"><img src="Docs/screens/terminal.png" width="200"><br><sub><b>Terminal</b><br>grid, live output, key bar</sub></td>
+<td align="center"><img src="Docs/screens/profiles.png" width="200"><br><sub><b>Profiles</b><br>one-tap launch, any command</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="Docs/screens/files.png" width="200"><br><sub><b>Files</b><br>browse, preview, edit</sub></td>
+<td align="center"><img src="Docs/screens/sessions.png" width="200"><br><sub><b>Sessions</b><br>restored after a relaunch</sub></td>
+<td align="center"><sub>The terminal is a real VT grid:<br>cursor, scroll regions,<br>256-colour SGR, alternate<br>screen, and cursor-position<br>reports so a TUI does not hang.</sub></td>
+</tr>
+</table>
+
 ## What actually works
 
 The engine is real, not a mock, and it is tested:
