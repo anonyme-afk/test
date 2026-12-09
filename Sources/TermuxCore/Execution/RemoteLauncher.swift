@@ -1,5 +1,9 @@
 import Foundation
 
+#if canImport(Dispatch)
+import Dispatch
+#endif
+
 extension ProfileLauncher {
 
     public enum RemoteLaunchError: Error, CustomStringConvertible {
@@ -89,6 +93,8 @@ extension ProfileLauncher {
             environment: environment(for: profile, base: [:]),
             profileID: profile.id
         )
+        session.remoteTransport = transport
+        session.remoteProfile = profile
         session.note("remote: \(request.user)@\(request.host):\(request.port) (\(request.auth.displayName))")
         return session
     }
@@ -119,5 +125,41 @@ extension ProfileLauncher {
         }
         session.lastExitCode = result.exitCode
         return result.exitCode
+    }
+
+    /// Synchronous bridge for `RemoteTransport.execute`, safe to call from a
+    /// non-main queue (such as `TerminalController.workQueue` or `TermuxShellCLI`).
+    public static func runSync(
+        _ request: RemoteRequest,
+        on transport: RemoteTransport,
+        credential: String?,
+        deadline: TimeInterval? = 30
+    ) throws -> RemoteResult {
+        final class ResultBox: @unchecked Sendable {
+            var result: Result<RemoteResult, Error>?
+        }
+        let box = ResultBox()
+        let semaphore = DispatchSemaphore(value: 0)
+        Task.detached {
+            do {
+                let value = try await transport.execute(request, credential: credential, deadline: deadline)
+                box.result = .success(value)
+            } catch {
+                box.result = .failure(error)
+            }
+            semaphore.signal()
+        }
+        let timeout: DispatchTime = deadline.map { .now() + $0 + 2 } ?? .distantFuture
+        if semaphore.wait(timeout: timeout) == .timedOut {
+            throw RemoteLaunchError.transportFailure("remote command timed out")
+        }
+        switch box.result {
+        case .success(let value):
+            return value
+        case .failure(let error):
+            throw error
+        case nil:
+            throw RemoteLaunchError.transportFailure("remote transport finished without a result")
+        }
     }
 }

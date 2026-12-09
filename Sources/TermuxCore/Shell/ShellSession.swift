@@ -44,6 +44,13 @@ public final class ShellSession: Identifiable {
     public var profileID: UUID?
     public let createdAt: Date
 
+    /// Optional remote execution binding set by `ProfileLauncher.makeRemoteSession`.
+    /// When both are set, `run(_:onOutput:)` executes commands through the transport
+    /// instead of the local interpreter.
+    public var remoteTransport: RemoteTransport?
+    public var remoteProfile: Profile?
+    public var remoteCredential: String?
+
     /// Applied to every transcript entry before it is stored. Set at launch
     /// from the profile's resolved Keychain values so a secret echoed by a
     /// command never reaches the session file.
@@ -60,6 +67,7 @@ public final class ShellSession: Identifiable {
     /// `source` or `eval`) reports to the outer caller instead of dropping its
     /// output. Nil between commands.
     private var activeOutput: ((TranscriptEntry) -> Void)?
+    private var substitutionDepth = 0
 
     public struct TranscriptEntry: Codable, Equatable, Sendable {
         public enum Stream: String, Codable, Sendable {
@@ -149,13 +157,20 @@ public final class ShellSession: Identifiable {
         history.append(trimmed)
         append(.init(stream: .input, text: prompt + trimmed + "\n"), onOutput: effectiveOutput)
 
+        if let transport = remoteTransport, let profile = remoteProfile {
+            return runRemoteLine(trimmed, profile: profile, transport: transport, onOutput: effectiveOutput)
+        }
+
         let script: ShellScript
         do {
             script = try ShellParser.parse(
                 line: trimmed,
                 environment: env.values,
                 home: filesystem.home,
-                lastExitCode: lastExitCode
+                lastExitCode: lastExitCode,
+                commandSubstituter: { [weak self] inner in
+                    self?.evaluateSubstitution(inner) ?? ""
+                }
             )
         } catch {
             append(.init(stream: .error, text: "\(error)\n"), onOutput: effectiveOutput)
@@ -187,6 +202,76 @@ public final class ShellSession: Identifiable {
         }
         status = .ready
         return lastExitCode
+    }
+
+    private func evaluateSubstitution(_ commandLine: String) -> String {
+        guard substitutionDepth < 16 else { return "" }
+        let trimmed = commandLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        substitutionDepth += 1
+        defer { substitutionDepth -= 1 }
+
+        guard let script = try? ShellParser.parse(
+            line: trimmed,
+            environment: env.values,
+            home: filesystem.home,
+            lastExitCode: lastExitCode,
+            commandSubstituter: { [weak self] inner in
+                self?.evaluateSubstitution(inner) ?? ""
+            }
+        ) else {
+            return ""
+        }
+
+        let collected = ShellIO.capturing()
+        let context = ShellContext(
+            filesystem: filesystem,
+            environment: env,
+            io: collected.io,
+            commandRegistry: registry,
+            session: self
+        )
+        context.cancellation = cancellation
+        context.jobTable = jobs
+        let code = interpreter.execute(script, in: context)
+        env["PWD"] = filesystem.currentDirectory
+        lastExitCode = context.requestedExit ?? code
+        return collected.output()
+    }
+
+    private func runRemoteLine(
+        _ line: String,
+        profile: Profile,
+        transport: RemoteTransport,
+        onOutput: ((TranscriptEntry) -> Void)?
+    ) -> Int32 {
+        if line == "exit" || line == "quit" {
+            exitRequested = true
+            lastExitCode = 0
+            return 0
+        }
+
+        status = .running
+        defer { status = .ready }
+
+        do {
+            var request = try ProfileLauncher.remoteRequest(for: profile)
+            request.command = line
+            let result = try ProfileLauncher.runSync(request, on: transport, credential: remoteCredential)
+            if !result.stdout.isEmpty {
+                append(.init(stream: .output, text: result.stdout), onOutput: onOutput)
+            }
+            if !result.stderr.isEmpty {
+                append(.init(stream: .error, text: result.stderr), onOutput: onOutput)
+            }
+            lastExitCode = result.exitCode
+            return result.exitCode
+        } catch {
+            let redacted = redactor.redact(String(describing: error))
+            append(.init(stream: .error, text: redacted + "\n"), onOutput: onOutput)
+            lastExitCode = 1
+            return 1
+        }
     }
 
     /// Asks the command that is currently running to stop at its next

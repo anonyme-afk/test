@@ -37,9 +37,18 @@ public enum Builtins {
         for command in Network.all { registry.register(command) }
         AptCommands.install(into: registry)
         registry.alias("dir", to: "ls")
+        registry.alias("ll", to: "ls -l")
+        registry.alias("la", to: "ls -a")
         registry.alias("copy", to: "cp")
         registry.alias("del", to: "rm")
         registry.alias("md", to: "mkdir")
+        registry.alias("move", to: "mv")
+        registry.alias("ren", to: "mv")
+        registry.alias("cls", to: "clear")
+        registry.alias("where", to: "which")
+        registry.alias("printenv", to: "env")
+        registry.alias("curl", to: "http")
+        registry.alias("bash", to: "sh")
         // No `type` alias: `type` is itself a command (it describes a name),
         // and a registered command always wins over an alias, so aliasing it
         // to `cat` would be dead code that misleads a reader.

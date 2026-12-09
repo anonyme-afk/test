@@ -61,14 +61,18 @@ no Xcode and no simulator, so no real capture exists yet.
 
 The engine is real, not a mock, and it is tested:
 
-- A POSIX-like shell: `|`, `>`, `>>`, `<`, `&&`, `||`, `;`, `&`, `$VAR`,
-  `${VAR}`, `$?`, `~`, single quotes, double quotes, aliases.
-- **58 commands**, grouped:
-  - files: `ls cat cp mv rm mkdir touch stat find du tree pwd cd`
-  - text: `echo printf wc head tail grep sed sort uniq cut tr rev tee nl base64`
+- A POSIX-like shell: `|`, `>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `&>`, `&&`,
+  `||`, `;`, `&`, `#` comments, inline `VAR=val` assignments, `$VAR`, `${VAR}`,
+  `$?`, `$((expr))` arithmetic, `$(cmd)` and `` `cmd` `` substitution, `~`,
+  single/double quotes, aliases (including `cmd`/`bash` compatibility aliases:
+  `dir`, `ll`, `la`, `copy`, `del`, `md`, `move`, `ren`, `cls`, `where`,
+  `printenv`, `curl`, `bash`).
+- **66 commands**, grouped:
+  - files: `ls cat cp mv rm mkdir touch stat find du tree pwd cd sha256sum`
+  - text: `echo printf wc head tail grep sed sort uniq cut tr rev tee nl base64 diff xargs json`
   - system: `uname whoami date env export unset history clear help type which
     sleep true false seq yes`
-  - control: `alias unalias source eval exit set jobs fg bg wait`
+  - control: `sh test [ alias unalias source eval exit set jobs fg bg wait ssh`
   - package: `apt`
   - network: `http ping ipconfig`
 - A sandboxed filesystem that refuses to leave its root.
@@ -166,10 +170,10 @@ Sources/TermuxCore/           portable core, no UIKit
   Model/                      Profile, ProfileValidator, SampleProfiles
   Shell/                      tokenizer, parser, interpreter, filesystem, session
   Screen/                     TerminalScreen, the VT state machine
-  Commands/                   the 54 builtins (plus 4 job-control commands in Shell/)
+  Commands/                   the 62 builtins (plus 4 job-control commands in Shell/)
   Execution/                  BackendCapability, ProfileLauncher, RemoteTransport, RemoteLauncher
 Sources/TermuxShellCLI/       headless driver for tests and CI
-Tests/TermuxCoreTests/        183 unit and end-to-end tests
+Tests/TermuxCoreTests/        198 unit and end-to-end tests
 App/                          SwiftUI app (iOS target, built in Xcode)
   Views/                      Home, Terminal, Profiles, Editor, Files, Sessions
 Docs/ARCHITECTURE.md          research, feasibility, roadmap
@@ -189,7 +193,7 @@ swift run termux-shell -c "printf 'b\na\n' > f | cat f | sort"
 ```
 
 Measured on the development host (Windows 11, Swift 6.4.3, MSVC 14.44):
-**183 tests, 0 failures**, 55 Swift files, 10,351 lines.
+**198 tests, 0 failures**, 56 Swift files, 11,514 lines.
 
 On Windows, Swift needs the MSVC environment and `SDKROOT` set, which is what
 `scripts/build-windows.cmd` does; without them `swift build` fails at manifest
@@ -233,10 +237,10 @@ built it must say so.
 
 **Executed and observed:**
 
-- 183 unit and end-to-end tests, 0 failures (158 core/shell/profile/screen tests + 25 remote-backend tests).
+- 198 unit and end-to-end tests, 0 failures (158 core/shell/profile/screen tests + 25 remote-backend tests + 15 shell-enhancement tests).
 - A scripted journey through the real CLI covering navigation, file operations,
   pipelines, redirections, environment, aliases, history and `exit`.
-- A structure checker over all 55 Swift files: no `fork`, no `posix_spawn`, no
+- A structure checker over all 56 Swift files: no `fork`, no `posix_spawn`, no
   literal credential, every skill file well formed.
 
 **Not executed, for lack of a Mac:**
@@ -314,7 +318,7 @@ no Termux source is included, so no Termux copyright notice is reproduced.
 | Phase | Deliverable | State |
 | --- | --- | --- |
 | 1 | Research, licence audit, architecture | done |
-| 2 | Portable core: tokenizer, parser, interpreter, VFS, 58 commands | done, tested |
+| 2 | Portable core: tokenizer, parser, interpreter, VFS, 66 commands | done, tested |
 | 3 | Profile system: model, validation, import/export, launcher | done, tested |
 | 4 | SwiftUI app: five tabs, terminal, file manager, editor | written, never built |
 | 5 | SwiftTerm rendering for full-screen programs | next |

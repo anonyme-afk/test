@@ -20,6 +20,11 @@ final class AppModel: ObservableObject {
 
     let store: SessionStore
     let filesystem: LocalFileSystem
+    var remoteTransport: RemoteTransport? {
+        didSet {
+            capabilities = BackendCapability.current(hasRemoteTransport: remoteTransport != nil)
+        }
+    }
 
     private var hasBootstrapped = false
 
@@ -112,7 +117,7 @@ final class AppModel: ObservableObject {
 
     @discardableResult
     func launch(_ profile: Profile) -> ShellSession? {
-        let launcher = ProfileLauncher(store: store)
+        let launcher = ProfileLauncher(store: store, remoteTransport: remoteTransport)
         do {
             let session = try launcher.makeSession(
                 for: profile,
@@ -121,11 +126,16 @@ final class AppModel: ObservableObject {
                 capabilities: capabilities
             )
             // Secrets are resolved from the Keychain only to be redacted out
-            // of the transcript; a builtin session runs no external process,
-            // so there is nothing to inject them into.
+            // of the transcript; a remote session also receives its resolved
+            // SSH credential when `connection.identity` references a Keychain item.
             let secrets = KeychainStore.resolve(profile)
             if !secrets.isEmpty {
                 session.redactor = SecretRedactor(secrets: secrets)
+            }
+            if profile.backend == .remote,
+               let identity = profile.connection?.identity,
+               let secretID = KeychainStore.id(from: identity) {
+                session.remoteCredential = try? KeychainStore.read(id: secretID)
             }
             sessions.insert(session, at: 0)
             selectedSessionID = session.id

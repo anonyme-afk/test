@@ -315,9 +315,10 @@ public struct ShellInterpreter {
                     commandRegistry: context.commandRegistry,
                     session: context.session
                 )
+                stageContext.cancellation = context.cancellation
+                stageContext.jobTable = context.jobTable
                 status = runSingle(command, input: input, in: stageContext)
                 input = collected.output()
-                if status != 0 { break }
             }
         }
 
@@ -330,8 +331,31 @@ public struct ShellInterpreter {
     private func runSingle(_ command: ShellCommand, input: String, in context: ShellContext) -> Int32 {
         guard !command.words.isEmpty else { return 0 }
 
-        var name = command.name
-        var arguments = command.arguments
+        let (assignments, remaining) = Self.splitLeadingAssignments(command.words)
+        if remaining.isEmpty {
+            for (key, value) in assignments {
+                context.env[key] = value
+            }
+            return 0
+        }
+
+        var savedEnvironment: [String: String?] = [:]
+        if !assignments.isEmpty {
+            for (key, value) in assignments {
+                if savedEnvironment[key] == nil {
+                    savedEnvironment[key] = context.env[key]
+                }
+                context.env[key] = value
+            }
+        }
+        defer {
+            for (key, previous) in savedEnvironment {
+                context.env[key] = previous
+            }
+        }
+
+        var name = remaining[0]
+        var arguments = Array(remaining.dropFirst())
 
         // An alias is a command line, not a command name. Expand it into
         // words so `alias ll='ls -l'` followed by `ll /tmp` runs
@@ -353,14 +377,10 @@ public struct ShellInterpreter {
             }
         }
 
-        guard let resolved = context.commandRegistry.command(named: name) else {
-            context.io.stderr("\(name): command not found\n")
-            return 127
-        }
-
         let originalIO = context.io
         var io = context.io
         var finishRedirect: (() -> Void)?
+        var finishErrorRedirect: (() -> Void)?
 
         if let output = command.outputRedirect {
             let path = context.resolve(output)
@@ -378,7 +398,30 @@ public struct ShellInterpreter {
                         try filesystem.write(path, data: data)
                     }
                 } catch {
-                    context.io.stderr("\(output): \(error)\n")
+                    originalIO.stderr("\(output): \(error)\n")
+                }
+            }
+        }
+
+        if command.mergeErrorToOutput {
+            io.stderr = io.stdout
+        } else if let errorPath = command.errorRedirect {
+            let path = context.resolve(errorPath)
+            let append = command.appendError
+            let filesystem = context.filesystem
+            final class Buffer { var text = "" }
+            let buffer = Buffer()
+            io.stderr = { chunk in buffer.text += chunk }
+            finishErrorRedirect = {
+                let data = Data(buffer.text.utf8)
+                do {
+                    if append {
+                        try filesystem.append(path, data: data)
+                    } else {
+                        try filesystem.write(path, data: data)
+                    }
+                } catch {
+                    originalIO.stderr("\(errorPath): \(error)\n")
                 }
             }
         }
@@ -390,11 +433,20 @@ public struct ShellInterpreter {
                 let text = String(decoding: data, as: UTF8.self)
                 io.stdin = { text }
             } catch {
-                context.io.stderr("\(inputPath): \(error)\n")
+                io.stderr("\(inputPath): \(error)\n")
+                finishRedirect?()
+                finishErrorRedirect?()
                 return 1
             }
         } else if !input.isEmpty {
             io.stdin = { input }
+        }
+
+        guard let resolved = context.commandRegistry.command(named: name) else {
+            io.stderr("\(name): command not found\n")
+            finishRedirect?()
+            finishErrorRedirect?()
+            return 127
         }
 
         context.io = io
@@ -405,16 +457,39 @@ public struct ShellInterpreter {
             context.io.stderr("\(name): \(error.description)\n")
             context.io = originalIO
             finishRedirect?()
+            finishErrorRedirect?()
             return 1
         } catch {
             context.io.stderr("\(name): \(error)\n")
             context.io = originalIO
             finishRedirect?()
+            finishErrorRedirect?()
             return 1
         }
 
         context.io = originalIO
         finishRedirect?()
+        finishErrorRedirect?()
         return status
+    }
+
+    private static func splitLeadingAssignments(_ words: [String]) -> ([(String, String)], [String]) {
+        var assignments: [(String, String)] = []
+        var index = 0
+        while index < words.count {
+            let word = words[index]
+            guard let eq = word.firstIndex(of: "=") else { break }
+            let name = String(word[word.startIndex..<eq])
+            guard isValidIdentifier(name) else { break }
+            let value = String(word[word.index(after: eq)...])
+            assignments.append((name, value))
+            index += 1
+        }
+        return (assignments, Array(words.dropFirst(index)))
+    }
+
+    private static func isValidIdentifier(_ name: String) -> Bool {
+        guard let first = name.first, first.isLetter || first == "_" else { return false }
+        return name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
     }
 }

@@ -4,7 +4,7 @@ import Foundation
 public enum ShellControl {
 
     public static var all: [AnyShellCommand] {
-        [exit, aliasCommand, unalias, source, evalCommand, setVar]
+        [exit, aliasCommand, unalias, source, evalCommand, setVar, shCommand, testCommand, bracketCommand, sshCommand]
     }
 
     // MARK: exit
@@ -138,5 +138,178 @@ public enum ShellControl {
             context.environment[String(parts[0])] = String(parts[1])
         }
         return 0
+    }
+
+    // MARK: sh
+
+    public static let shCommand = AnyShellCommand(
+        name: "sh",
+        summary: "Run a command string or script file.",
+        usage: "[-c command | file]"
+    ) { context, args in
+        guard let session = context.session else { return 1 }
+        guard let first = args.first else {
+            return Builtins.Helpers.usage(context, "sh", "[-c command | file]")
+        }
+        if first == "-c" {
+            let line = args.dropFirst().joined(separator: " ")
+            guard !line.isEmpty else {
+                return Builtins.Helpers.usage(context, "sh", "-c command")
+            }
+            return session.run(line)
+        }
+        return try source.run(context, [first])
+    }
+
+    // MARK: test / [
+
+    public static let testCommand = AnyShellCommand(
+        name: "test",
+        summary: "Evaluate conditional expressions.",
+        usage: "expression"
+    ) { context, args in
+        evaluateTest(context, args: args, name: "test")
+    }
+
+    public static let bracketCommand = AnyShellCommand(
+        name: "[",
+        summary: "Evaluate conditional expressions.",
+        usage: "expression ]"
+    ) { context, args in
+        guard args.last == "]" else {
+            context.io.stderr("[: missing ']'\n")
+            return 2
+        }
+        return evaluateTest(context, args: Array(args.dropLast()), name: "[")
+    }
+
+    private static func evaluateTest(_ context: ShellContext, args: [String], name: String) -> Int32 {
+        var expr = args
+        var negated = false
+        while expr.first == "!" {
+            negated.toggle()
+            expr.removeFirst()
+        }
+
+        let result: Bool
+        switch expr.count {
+        case 0:
+            result = false
+        case 1:
+            result = !expr[0].isEmpty
+        case 2:
+            let op = expr[0]
+            let operand = expr[1]
+            switch op {
+            case "-e":
+                result = context.filesystem.exists(operand)
+            case "-f":
+                result = (try? context.filesystem.stat(operand))?.kind == .file
+            case "-d":
+                result = context.filesystem.isDirectory(operand)
+            case "-s":
+                result = ((try? context.filesystem.stat(operand))?.size ?? 0) > 0
+            case "-z":
+                result = operand.isEmpty
+            case "-n":
+                result = !operand.isEmpty
+            default:
+                context.io.stderr("\(name): unknown unary operator '\(op)'\n")
+                return 2
+            }
+        case 3:
+            let lhs = expr[0]
+            let op = expr[1]
+            let rhs = expr[2]
+            switch op {
+            case "=", "==":
+                result = lhs == rhs
+            case "!=":
+                result = lhs != rhs
+            case "-eq":
+                guard let a = Int(lhs), let b = Int(rhs) else { return testIntError(context, name, lhs, rhs) }
+                result = a == b
+            case "-ne":
+                guard let a = Int(lhs), let b = Int(rhs) else { return testIntError(context, name, lhs, rhs) }
+                result = a != b
+            case "-lt":
+                guard let a = Int(lhs), let b = Int(rhs) else { return testIntError(context, name, lhs, rhs) }
+                result = a < b
+            case "-le":
+                guard let a = Int(lhs), let b = Int(rhs) else { return testIntError(context, name, lhs, rhs) }
+                result = a <= b
+            case "-gt":
+                guard let a = Int(lhs), let b = Int(rhs) else { return testIntError(context, name, lhs, rhs) }
+                result = a > b
+            case "-ge":
+                guard let a = Int(lhs), let b = Int(rhs) else { return testIntError(context, name, lhs, rhs) }
+                result = a >= b
+            default:
+                context.io.stderr("\(name): unknown binary operator '\(op)'\n")
+                return 2
+            }
+        default:
+            context.io.stderr("\(name): too many arguments\n")
+            return 2
+        }
+
+        let finalValue = negated ? !result : result
+        return finalValue ? 0 : 1
+    }
+
+    private static func testIntError(_ context: ShellContext, _ name: String, _ lhs: String, _ rhs: String) -> Int32 {
+        context.io.stderr("\(name): integer expression expected (\(lhs), \(rhs))\n")
+        return 2
+    }
+
+    // MARK: ssh
+
+    public static let sshCommand = AnyShellCommand(
+        name: "ssh",
+        summary: "Run a command on a remote SSH host via the registered transport.",
+        usage: "[-p port] [user@]host [command...]"
+    ) { context, args in
+        var port = 22
+        var positional: [String] = []
+        var index = 0
+        while index < args.count {
+            if args[index] == "-p", index + 1 < args.count, let parsed = Int(args[index + 1]) {
+                port = parsed
+                index += 2
+                continue
+            }
+            positional.append(args[index])
+            index += 1
+        }
+        guard let target = positional.first else {
+            return Builtins.Helpers.usage(context, "ssh", "[-p port] [user@]host [command...]")
+        }
+        guard let transport = context.session?.remoteTransport else {
+            return Builtins.Helpers.fail(context, "ssh: no remote transport is wired in this build (see README, SSH backend section)")
+        }
+
+        let user: String
+        let host: String
+        if let at = target.firstIndex(of: "@") {
+            user = String(target[target.startIndex..<at])
+            host = String(target[target.index(after: at)...])
+        } else {
+            user = context.environment["USER"] ?? "root"
+            host = target
+        }
+
+        let remoteCmd = positional.dropFirst().joined(separator: " ")
+        let request = RemoteRequest(host: host, port: port, user: user, auth: .agent, command: remoteCmd)
+        do {
+            try request.validate()
+            let result = try ProfileLauncher.runSync(request, on: transport, credential: context.session?.remoteCredential)
+            let redactor = context.session?.redactor ?? .empty
+            if !result.stdout.isEmpty { context.io.stdout(redactor.redact(result.stdout)) }
+            if !result.stderr.isEmpty { context.io.stderr(redactor.redact(result.stderr)) }
+            return result.exitCode
+        } catch {
+            let redactor = context.session?.redactor ?? .empty
+            return Builtins.Helpers.fail(context, "ssh: \(redactor.redact(String(describing: error)))")
+        }
     }
 }

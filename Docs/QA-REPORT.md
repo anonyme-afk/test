@@ -2,7 +2,7 @@
 
 Date: 2026-12-09.
 Scope: functional and UX testing of the Toish core and the iOS app sources.
-Verdict: **the core is tested and passing (183 tests); the SwiftUI layer is
+Verdict: **the core is tested and passing (198 tests); the SwiftUI layer is
 type-checked by the Swift parser but has never been built with Xcode or run on
 a device or simulator, because this host has no Xcode.**
 
@@ -166,11 +166,11 @@ All five are covered by regression tests so they cannot come back silently.
 
 | Metric | Value |
 | --- | --- |
-| Test functions | 183 (158 core + 25 remote-backend tests) |
-| Result | **183 passed, 0 failed** |
-| Files under test | 55 Swift files (core, CLI, app, tests), 10,351 lines |
-| Commands implemented | 58 (54 in `Commands/` + 4 job-control commands in `Shell/JobControl.swift`) |
-| Structure checker | 55 files checked, 0 problems |
+| Test functions | 198 (158 core + 25 remote-backend + 15 shell-enhancement tests) |
+| Result | **198 passed, 0 failed** |
+| Files under test | 56 Swift files (core, CLI, app, tests), 11,514 lines |
+| Commands implemented | 66 (62 in `Commands/` + 4 job-control commands in `Shell/JobControl.swift`) |
+| Structure checker | 56 files checked, 0 problems |
 
 Test groups: path resolution, tokenizer, parser, filesystem (in-memory and
 sandboxed local), session and interpreter, profile model and validation,
@@ -194,6 +194,13 @@ What was implemented and tested:
   handler bridged to `ShellSession`).
 - `KeychainStore.resolve(_:)` updated to also resolve `connection.identity`
   references for transcript redaction.
+- Shell scripting and command upgrades (`ShellEnhancementsTests.swift`, 15 tests):
+  `#` comments, `$(...)` / `` `...` `` command substitution, `$((...))`
+  integer arithmetic, `2>` / `2>>` / `2>&1` / `&>` stderr redirections, POSIX
+  pipeline stage continuation, inline `VAR=val` assignments, `sh`, `test` / `[`,
+  `ssh`, `diff`, `xargs`, `json`, `sha256sum`, compatibility aliases (`curl`,
+  `cls`, `where`, `ll`, `la`, `bash`, etc.), and interactive remote session
+  dispatch through `ShellSession.run` + `AppModel`.
 
 What was **not** implemented, stated plainly:
 
@@ -266,7 +273,7 @@ interaction, because no simulator is available on this host.
 
 ## 8. Honest overall assessment
 
-The engine is in good shape: 183 tests pass, a 49-command journey runs
+The engine is in good shape: 198 tests pass, a 49-command journey runs
 correctly, and the five bugs this pass found are fixed and pinned by tests.
 The credential path is sound by construction (secrets only by Keychain
 reference, and redacted from the transcript before it is written).

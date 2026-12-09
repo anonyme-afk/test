@@ -6,12 +6,26 @@ public struct ShellCommand: Equatable, Sendable {
     public var inputRedirect: String?
     public var outputRedirect: String?
     public var appendOutput: Bool
+    public var errorRedirect: String?
+    public var appendError: Bool
+    public var mergeErrorToOutput: Bool
 
-    public init(words: [String] = [], inputRedirect: String? = nil, outputRedirect: String? = nil, appendOutput: Bool = false) {
+    public init(
+        words: [String] = [],
+        inputRedirect: String? = nil,
+        outputRedirect: String? = nil,
+        appendOutput: Bool = false,
+        errorRedirect: String? = nil,
+        appendError: Bool = false,
+        mergeErrorToOutput: Bool = false
+    ) {
         self.words = words
         self.inputRedirect = inputRedirect
         self.outputRedirect = outputRedirect
         self.appendOutput = appendOutput
+        self.errorRedirect = errorRedirect
+        self.appendError = appendError
+        self.mergeErrorToOutput = mergeErrorToOutput
     }
 
     public var name: String { words.first ?? "" }
@@ -124,6 +138,29 @@ public enum ShellParser {
                 current.inputRedirect = target
                 index += 1
 
+            case .redirectError, .redirectErrorAppend:
+                index += 1
+                guard index < tokens.count, case .word(let target) = tokens[index] else {
+                    throw ParseError.emptyRedirectTarget
+                }
+                current.errorRedirect = target
+                current.appendError = (token == .redirectErrorAppend)
+                index += 1
+
+            case .redirectErrorToOutput:
+                current.mergeErrorToOutput = true
+                index += 1
+
+            case .redirectAllOutput:
+                index += 1
+                guard index < tokens.count, case .word(let target) = tokens[index] else {
+                    throw ParseError.emptyRedirectTarget
+                }
+                current.outputRedirect = target
+                current.appendOutput = false
+                current.mergeErrorToOutput = true
+                index += 1
+
             case .pipe:
                 try finishCommand()
                 index += 1
@@ -160,7 +197,13 @@ public enum ShellParser {
         return ShellScript(stages: stages)
     }
 
-    public static func parse(line: String, environment: [String: String], home: String?, lastExitCode: Int32) throws -> ShellScript {
+    public static func parse(
+        line: String,
+        environment: [String: String],
+        home: String?,
+        lastExitCode: Int32,
+        commandSubstituter: ((String) -> String)? = nil
+    ) throws -> ShellScript {
         var trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         // A trailing `\` continues on the next line; interactive shells handle
         // that at the read loop, so here it is only stripped.
@@ -172,7 +215,8 @@ public enum ShellParser {
             trimmed,
             environment: environment,
             home: home,
-            lastExitCode: lastExitCode
+            lastExitCode: lastExitCode,
+            commandSubstituter: commandSubstituter
         )
         return try parse(tokens)
     }

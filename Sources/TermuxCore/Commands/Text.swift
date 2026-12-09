@@ -5,7 +5,7 @@ import Foundation
 public enum Text {
 
     public static var all: [AnyShellCommand] {
-        [echo, printf, wc, head, tail, grep, sed, sort, uniq, cut, tr, rev, tee, nl, base64]
+        [echo, printf, wc, head, tail, grep, sed, sort, uniq, cut, tr, rev, tee, nl, base64, diff, xargs, jsonCommand]
     }
 
     // MARK: echo
@@ -633,5 +633,235 @@ public enum Text {
             context.io.stdout(Data(text.utf8).base64EncodedString() + "\n")
         }
         return 0
+    }
+
+    // MARK: diff
+
+    public static let diff = AnyShellCommand(
+        name: "diff",
+        summary: "Compare two files line by line.",
+        usage: "[-u] file1 file2"
+    ) { context, args in
+        let unified = args.contains("-u")
+        let files = args.filter { $0 != "-u" }
+        guard files.count == 2 else {
+            return Builtins.Helpers.usage(context, "diff", "[-u] file1 file2")
+        }
+        let leftData: Data
+        let rightData: Data
+        do {
+            leftData = try context.filesystem.read(files[0])
+        } catch {
+            context.io.stderr("diff: \(files[0]): No such file or directory\n")
+            return 2
+        }
+        do {
+            rightData = try context.filesystem.read(files[1])
+        } catch {
+            context.io.stderr("diff: \(files[1]): No such file or directory\n")
+            return 2
+        }
+        let leftText = String(decoding: leftData, as: UTF8.self)
+        let rightText = String(decoding: rightData, as: UTF8.self)
+        if leftText == rightText { return 0 }
+
+        var leftLines = leftText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var rightLines = rightText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if leftLines.last == "" { leftLines.removeLast() }
+        if rightLines.last == "" { rightLines.removeLast() }
+
+        if unified {
+            context.io.stdout("--- \(files[0])\n")
+            context.io.stdout("+++ \(files[1])\n")
+        }
+        for op in lcsDiff(leftLines, rightLines) {
+            switch op {
+            case .equal(let line):
+                if unified { context.io.stdout(" \(line)\n") }
+            case .remove(let line):
+                context.io.stdout("-\(line)\n")
+            case .insert(let line):
+                context.io.stdout("+\(line)\n")
+            }
+        }
+        return 1
+    }
+
+    private enum DiffOp {
+        case equal(String)
+        case remove(String)
+        case insert(String)
+    }
+
+    private static func lcsDiff(_ a: [String], _ b: [String]) -> [DiffOp] {
+        let m = a.count
+        let n = b.count
+        var dp = Array(repeating: Array(repeating: 0, count: n + 1), count: m + 1)
+        if m > 0 && n > 0 {
+            for i in stride(from: m - 1, through: 0, by: -1) {
+                for j in stride(from: n - 1, through: 0, by: -1) {
+                    if a[i] == b[j] {
+                        dp[i][j] = dp[i + 1][j + 1] + 1
+                    } else {
+                        dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+                    }
+                }
+            }
+        }
+        var ops: [DiffOp] = []
+        var i = 0
+        var j = 0
+        while i < m && j < n {
+            if a[i] == b[j] {
+                ops.append(.equal(a[i]))
+                i += 1
+                j += 1
+            } else if dp[i + 1][j] >= dp[i][j + 1] {
+                ops.append(.remove(a[i]))
+                i += 1
+            } else {
+                ops.append(.insert(b[j]))
+                j += 1
+            }
+        }
+        while i < m { ops.append(.remove(a[i])); i += 1 }
+        while j < n { ops.append(.insert(b[j])); j += 1 }
+        return ops
+    }
+
+    // MARK: xargs
+
+    public static let xargs = AnyShellCommand(
+        name: "xargs",
+        summary: "Build and execute command lines from standard input.",
+        usage: "[-n count] [command [initial-args...]]"
+    ) { context, args in
+        var batchSize: Int?
+        var commandWords: [String] = []
+        var index = 0
+        while index < args.count {
+            if args[index] == "-n", index + 1 < args.count, let n = Int(args[index + 1]), n > 0 {
+                batchSize = n
+                index += 2
+                continue
+            }
+            commandWords = Array(args[index...])
+            break
+        }
+        if commandWords.isEmpty { commandWords = ["echo"] }
+
+        let raw = Builtins.Helpers.readAllStdin(context)
+        let items = raw.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        if items.isEmpty { return 0 }
+
+        let interpreter = ShellInterpreter()
+        let chunk = batchSize ?? items.count
+        var status: Int32 = 0
+        var offset = 0
+        while offset < items.count {
+            let end = min(offset + chunk, items.count)
+            let batch = Array(items[offset..<end])
+            let pipeline = ShellPipeline(commands: [ShellCommand(words: commandWords + batch)])
+            status = interpreter.runPipeline(pipeline, in: context)
+            offset = end
+        }
+        return status
+    }
+
+    // MARK: json
+
+    public static let jsonCommand = AnyShellCommand(
+        name: "json",
+        summary: "Inspect and format JSON from a file or stdin.",
+        usage: "pretty [file] | keys [file] | get <dot.path> [file]"
+    ) { context, args in
+        guard let sub = args.first else {
+            return Builtins.Helpers.usage(context, "json", "pretty [file] | keys [file] | get <dot.path> [file]")
+        }
+        let rest = Array(args.dropFirst())
+        let queryPath: String?
+        let fileArg: String?
+        switch sub {
+        case "pretty", "keys":
+            queryPath = nil
+            fileArg = rest.first
+        case "get":
+            guard let path = rest.first else {
+                return Builtins.Helpers.usage(context, "json", "get <dot.path> [file]")
+            }
+            queryPath = path
+            fileArg = rest.dropFirst().first
+        default:
+            return Builtins.Helpers.fail(context, "json: unknown sub-command '\(sub)'")
+        }
+
+        let rawData: Data
+        if let fileArg {
+            do {
+                rawData = try context.filesystem.read(fileArg)
+            } catch {
+                return Builtins.Helpers.fail(context, "json: \(fileArg): No such file or directory")
+            }
+        } else {
+            rawData = Data(Builtins.Helpers.readAllStdin(context).utf8)
+        }
+
+        let object: Any
+        do {
+            object = try JSONSerialization.jsonObject(with: rawData, options: [.fragmentsAllowed])
+        } catch {
+            return Builtins.Helpers.fail(context, "json: invalid JSON (\(error.localizedDescription))")
+        }
+
+        switch sub {
+        case "pretty":
+            if let formatted = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed]) {
+                context.io.stdout(String(decoding: formatted, as: UTF8.self) + "\n")
+            } else {
+                context.io.stdout("\(object)\n")
+            }
+            return 0
+        case "keys":
+            if let dict = object as? [String: Any] {
+                for key in dict.keys.sorted() {
+                    context.io.stdout(key + "\n")
+                }
+                return 0
+            }
+            if let array = object as? [Any] {
+                for index in array.indices {
+                    context.io.stdout("\(index)\n")
+                }
+                return 0
+            }
+            return Builtins.Helpers.fail(context, "json: root value has no keys")
+        case "get":
+            guard let queryPath else { return 1 }
+            var current: Any = object
+            for segment in queryPath.split(separator: ".").map(String.init) {
+                if let dict = current as? [String: Any], let next = dict[segment] {
+                    current = next
+                } else if let array = current as? [Any], let idx = Int(segment), array.indices.contains(idx) {
+                    current = array[idx]
+                } else {
+                    return Builtins.Helpers.fail(context, "json: path '\(queryPath)' not found")
+                }
+            }
+            if let str = current as? String {
+                context.io.stdout(str + "\n")
+            } else if current is NSNull {
+                context.io.stdout("null\n")
+            } else if let encoded = try? JSONSerialization.data(
+                withJSONObject: current,
+                options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed]
+            ) {
+                context.io.stdout(String(decoding: encoded, as: UTF8.self) + "\n")
+            } else {
+                context.io.stdout("\(current)\n")
+            }
+            return 0
+        default:
+            return 1
+        }
     }
 }
