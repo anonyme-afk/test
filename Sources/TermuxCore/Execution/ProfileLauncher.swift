@@ -28,10 +28,15 @@ public struct ProfileLauncher {
 
     public let store: SessionStore
     public let validator: (Profile, [Profile]) -> [ValidationIssue]
+    /// The SSH transport for remote profiles. nil keeps the honest
+    /// "not compiled in" behaviour; an app that links an SSH implementation
+    /// sets this at startup.
+    public var remoteTransport: RemoteTransport?
 
-    public init(store: SessionStore) {
+    public init(store: SessionStore, remoteTransport: RemoteTransport? = nil) {
         self.store = store
         self.validator = ProfileValidator.issues(for:among:)
+        self.remoteTransport = remoteTransport
     }
 
     /// Builds the environment a profile runs with.
@@ -107,7 +112,22 @@ public struct ProfileLauncher {
                 session.note("startup: \(script)")
             }
             return session
-        case .wasm, .remote, .external:
+        case .remote:
+            // With a transport wired in, a remote profile is launchable: the
+            // session is prepared and the caller drives it with
+            // `ProfileLauncher.run(_:on:credential:in:)`. Without one, the
+            // honest "not implemented" path is kept.
+            if remoteTransport != nil {
+                return try makeRemoteSession(
+                    for: profile,
+                    among: profiles,
+                    filesystem: filesystem,
+                    capabilities: capabilities,
+                    transport: remoteTransport
+                )
+            }
+            throw LaunchError.notImplemented(profile.backend)
+        case .wasm, .external:
             throw LaunchError.notImplemented(profile.backend)
         }
     }

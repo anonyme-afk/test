@@ -1,8 +1,8 @@
 # QA report
 
-Date: 2026-12-08.
+Date: 2026-12-09.
 Scope: functional and UX testing of the Toish core and the iOS app sources.
-Verdict: **the core is tested and passing (158 tests); the SwiftUI layer is
+Verdict: **the core is tested and passing (183 tests); the SwiftUI layer is
 type-checked by the Swift parser but has never been built with Xcode or run on
 a device or simulator, because this host has no Xcode.**
 
@@ -166,17 +166,45 @@ All five are covered by regression tests so they cannot come back silently.
 
 | Metric | Value |
 | --- | --- |
-| Test functions | 158 |
-| Result | **158 passed, 0 failed** |
-| Files under test | 52 Swift files (core, CLI, app, tests), 9,632 lines |
-| Commands implemented | 53 |
-| Structure checker | 48 files checked, 0 problems |
+| Test functions | 183 (158 core + 25 remote-backend tests) |
+| Result | **183 passed, 0 failed** |
+| Files under test | 55 Swift files (core, CLI, app, tests), 10,351 lines |
+| Commands implemented | 58 (54 in `Commands/` + 4 job-control commands in `Shell/JobControl.swift`) |
+| Structure checker | 55 files checked, 0 problems |
 
 Test groups: path resolution, tokenizer, parser, filesystem (in-memory and
 sandboxed local), session and interpreter, profile model and validation,
 backend capability, secret redaction, terminal screen (22 tests: cursor
 addressing, erase, scroll regions, alternate screen, 256 and true colour,
 sequence split across reads), and command regressions.
+
+### Addendum: remote (SSH) backend, portable layer (2026-12-09)
+
+What was implemented and tested:
+
+- `RemoteRequest` model, validation (`keychain:<id>` references, port bounds,
+  host/user checks) and SSH CLI argument assembly
+  (`Sources/TermuxCore/Execution/RemoteTransport.swift`): 10 tests.
+- `ProfileLauncher.remoteRequest(for:)` (profile + `arguments` → request),
+  `makeSession` / `makeRemoteSession` delegation, `run(_:on:credential:in:)`
+  (stdout/stderr/exit code appended and credentials redacted from both session
+  transcripts and `RemoteLaunchError.transportFailure`), and
+  `BackendCapability.current(platform:hasRemoteTransport:)`: 15 tests,
+  exercised through `LoopbackTransport` (both scripted replies and a dynamic
+  handler bridged to `ShellSession`).
+- `KeychainStore.resolve(_:)` updated to also resolve `connection.identity`
+  references for transcript redaction.
+
+What was **not** implemented, stated plainly:
+
+- **The SSH wire protocol.** No SSH client library is linked. A remote
+  profile cannot connect to a host in this build; the launcher throws a
+  readable "SSH transport is not compiled into this build" error instead of
+  pretending. Candidates for the transport seam: `swift-nio-ssh` (maintained,
+  heavy dependency tree, needs a Windows-compatible NIO build for `swift
+  test` here) or a hand-rolled SSH-2 client (no dependency, but KEX and host
+  key verification are security-critical and slow to get right).
+- No test has touched a real SSH server; there is nothing to connect with.
 
 ## 6. What could not be tested, and why
 
@@ -238,7 +266,7 @@ interaction, because no simulator is available on this host.
 
 ## 8. Honest overall assessment
 
-The engine is in good shape: 158 tests pass, a 49-command journey runs
+The engine is in good shape: 183 tests pass, a 49-command journey runs
 correctly, and the five bugs this pass found are fixed and pinned by tests.
 The credential path is sound by construction (secrets only by Keychain
 reference, and redacted from the transcript before it is written).
@@ -262,3 +290,9 @@ cannot do.
    current transcript view cannot host them.
 5. Push the repository to get the macOS CI job running; that is the cheapest
    continuous proof that the app still compiles.
+6. Pick a transport for the remote backend (see §5 addendum) and implement one
+   `RemoteTransport` conformance (e.g. `swift-nio-ssh`); the portable layer and
+   tests are in place and do not need to change.
+7. Add the WasmKit backend (`Profile.Backend.wasm`) for running third-party
+   WASI-compiled CLI tools in-process inside the iOS sandbox without JIT or
+   `fork()`.

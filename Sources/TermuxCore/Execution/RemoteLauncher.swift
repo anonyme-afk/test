@@ -1,0 +1,123 @@
+import Foundation
+
+extension ProfileLauncher {
+
+    public enum RemoteLaunchError: Error, CustomStringConvertible {
+        case noTransport
+        case transportFailure(String)
+
+        public var description: String {
+            switch self {
+            case .noTransport:
+                return "No remote transport is registered. The SSH backend needs a transport wired in at app startup."
+            case .transportFailure(let message):
+                return "The remote command failed: \(message)"
+            }
+        }
+    }
+
+    /// Builds the `RemoteRequest` a profile describes, validating as it goes.
+    /// Throws a readable error rather than a socket failure.
+    public static func remoteRequest(for profile: Profile) throws -> RemoteRequest {
+        guard profile.backend == .remote else {
+            throw RemoteRequest.RemoteError.unsupportedBackend(profile.backend.rawValue)
+        }
+        let connection = profile.connection ?? ConnectionSettings()
+        let auth: RemoteRequest.AuthMethod
+        let credentialRef: String?
+        switch connection.identity.map({ $0.trimmingCharacters(in: .whitespaces) }) {
+        case nil, "":
+            auth = .password
+            credentialRef = nil
+        case let ref? where ref.hasPrefix("keychain:"):
+            auth = .key
+            credentialRef = ref
+        case let raw?:
+            // An identity string that is not a keychain reference is treated
+            // as an agent identity comment; the actual key must come from a
+            // keychain item or the agent.
+            auth = .agent
+            credentialRef = nil
+            _ = raw
+        }
+        let commandLine: String
+        if profile.command.isEmpty {
+            commandLine = connection.remoteCommand ?? ""
+        } else if profile.arguments.isEmpty {
+            commandLine = profile.command
+        } else {
+            commandLine = ([profile.command] + profile.arguments).joined(separator: " ")
+        }
+        let request = RemoteRequest(
+            host: connection.host,
+            port: connection.port,
+            user: connection.user,
+            auth: auth,
+            credentialRef: credentialRef,
+            command: commandLine
+        )
+        try request.validate()
+        return request
+    }
+
+    /// Prepares a remote session: validated profile, a live `ShellSession`
+    /// the output lands in, and a launch record. The actual `execute` call is
+    /// the caller's (the app or a test), because it is async and needs the
+    /// credential from the Keychain.
+    public func makeRemoteSession(
+        for profile: Profile,
+        among profiles: [Profile],
+        filesystem: ShellFileSystem,
+        capabilities: [BackendCapability] = BackendCapability.current(),
+        transport: RemoteTransport?
+    ) throws -> ShellSession {
+        let issues = validator(profile, profiles)
+        if !issues.isEmpty {
+            throw LaunchError.invalidProfile(issues)
+        }
+        if transport == nil {
+            throw RemoteLaunchError.noTransport
+        }
+        if let capability = capabilities.first(where: { $0.backend == profile.backend }),
+           capability.availability == .unavailable {
+            throw LaunchError.backendUnavailable(profile.backend, detail: capability.detail)
+        }
+        let request = try Self.remoteRequest(for: profile)
+        let session = ShellSession(
+            title: profile.name,
+            filesystem: filesystem,
+            environment: environment(for: profile, base: [:]),
+            profileID: profile.id
+        )
+        session.note("remote: \(request.user)@\(request.host):\(request.port) (\(request.auth.displayName))")
+        return session
+    }
+
+    /// Runs a request on the transport and appends its streams to the session
+    /// transcript, redacting the credential if one was used. Returns the
+    /// remote exit code.
+    @discardableResult
+    public static func run(
+        _ request: RemoteRequest,
+        on transport: RemoteTransport,
+        credential: String?,
+        in session: ShellSession
+    ) async throws -> Int32 {
+        let result: RemoteResult
+        do {
+            result = try await transport.execute(request, credential: credential, deadline: nil)
+        } catch {
+            let message = session.redactor.redact(String(describing: error))
+            session.note(message)
+            throw RemoteLaunchError.transportFailure(message)
+        }
+        if !result.stdout.isEmpty {
+            session.note(session.redactor.redact(result.stdout))
+        }
+        if !result.stderr.isEmpty {
+            session.note("stderr: \(session.redactor.redact(result.stderr))")
+        }
+        session.lastExitCode = result.exitCode
+        return result.exitCode
+    }
+}

@@ -107,6 +107,7 @@ enum KeychainStore {
         }
 
         collect(profile.api?.apiKey)
+        collect(profile.connection?.identity)
         for value in profile.environment.values {
             collect(value)
         }

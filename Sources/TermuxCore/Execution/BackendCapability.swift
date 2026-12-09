@@ -31,27 +31,34 @@ public struct BackendCapability: Sendable, Hashable {
     /// executables. `remote` and `wasm` are reported as requiring setup
     /// because their transports are not compiled into this build; the UI must
     /// not offer them as if they worked.
-    public static func current(platform: Platform = .detect()) -> [BackendCapability] {
+    public static func current(
+        platform: Platform = .detect(),
+        hasRemoteTransport: Bool = false
+    ) -> [BackendCapability] {
+        let remoteCapability = hasRemoteTransport
+            ? BackendCapability(backend: .remote, availability: .available, detail: "SSH transport wired.")
+            : BackendCapability(backend: .remote, availability: .requiresSetup, detail: "SSH transport is not compiled into this build.")
+
         switch platform {
         case .iOS:
             return [
                 BackendCapability(backend: .builtin, availability: .available, detail: "Runs in-process. No setup."),
                 BackendCapability(backend: .wasm, availability: .requiresSetup, detail: "WebAssembly support is not compiled into this build."),
-                BackendCapability(backend: .remote, availability: .requiresSetup, detail: "SSH transport is not compiled into this build."),
+                remoteCapability,
                 BackendCapability(backend: .external, availability: .unavailable, detail: "iOS forbids spawning unsigned executables."),
             ]
         case .macOS:
             return [
                 BackendCapability(backend: .builtin, availability: .available, detail: "Runs in-process. No setup."),
                 BackendCapability(backend: .wasm, availability: .requiresSetup, detail: "WebAssembly support is not compiled into this build."),
-                BackendCapability(backend: .remote, availability: .requiresSetup, detail: "SSH transport is not compiled into this build."),
+                remoteCapability,
                 BackendCapability(backend: .external, availability: .available, detail: "Local processes are permitted here."),
             ]
         case .other:
             return [
                 BackendCapability(backend: .builtin, availability: .available, detail: "Runs in-process. No setup."),
                 BackendCapability(backend: .wasm, availability: .requiresSetup, detail: "WebAssembly support is not compiled into this build."),
-                BackendCapability(backend: .remote, availability: .requiresSetup, detail: "SSH transport is not compiled into this build."),
+                remoteCapability,
                 BackendCapability(backend: .external, availability: .unavailable, detail: "Not supported on this platform."),
             ]
         }
