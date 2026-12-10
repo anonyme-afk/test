@@ -14,7 +14,10 @@ var coreDependencies: [Target.Dependency] = [
 #if !os(Windows)
 packageDependencies += [
     .package(url: "https://github.com/swiftwasm/WasmKit.git", .upToNextMinor(from: "0.2.0")),
-    .package(url: "https://github.com/apple/swift-system.git", from: "1.4.0"),
+    // WasmKit 0.2.x uses the C `stat` type name, which conflicts with the
+    // `Stat` API added by swift-system 1.7. Keep this range until WasmKit
+    // ships a release containing its upstream fix.
+    .package(url: "https://github.com/apple/swift-system.git", "1.5.0" ..< "1.7.0"),
     // WasmKit's CLI dependency remains on this compatible release; 1.8.x
     // uses symlinked plugin sources which cannot be checked out on Windows.
     .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.5.1"),
