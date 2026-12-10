@@ -20,7 +20,7 @@ packages:
     path: .
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm.git
-    exact: 1.21.0
+    exactVersion: 1.21.0
 
 targets:
   Toish:
