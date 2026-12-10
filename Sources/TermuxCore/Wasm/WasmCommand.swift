@@ -25,7 +25,7 @@ enum WasmCommand {
                 context.io.stderr("wasm: module exceeds the 32 MiB safety limit\n")
                 return 1
             }
-            let module = try parseWasm(bytes: moduleBytes)
+            let module = try WasmKit.parseWasm(bytes: Array(moduleBytes))
             let temporaryDirectory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("toish-wasi-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: temporaryDirectory, withIntermediateDirectories: true)
