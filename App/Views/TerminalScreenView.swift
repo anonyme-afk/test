@@ -121,9 +121,9 @@ struct TerminalScreenView: View {
     private func row(_ runs: [TerminalRun]) -> some View {
         HStack(spacing: 0) {
             if runs.isEmpty {
-                Text(" ")
+                SwiftUI.Text(" ")
             } else {
-                runs.reduce(Text("")) { partial, run in
+                runs.reduce(SwiftUI.Text("")) { partial, run in
                     partial + styled(run)
                 }
             }
@@ -132,8 +132,8 @@ struct TerminalScreenView: View {
         .frame(height: lineHeight, alignment: .leading)
     }
 
-    private func styled(_ run: TerminalRun) -> Text {
-        var text = Text(run.text)
+    private func styled(_ run: TerminalRun) -> SwiftUI.Text {
+        var text = SwiftUI.Text(run.text)
             .font(Font(uiFont))
             .foregroundStyle(theme.color(for: run.attributes.foreground))
         if run.attributes.bold {

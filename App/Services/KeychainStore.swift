@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import TermuxCore
 
 /// Keychain-backed secret storage.
 ///

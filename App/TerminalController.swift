@@ -23,6 +23,11 @@ import TermuxCore
 /// `DispatchQueue.main.async` hops below.
 final class TerminalController: ObservableObject, @unchecked Sendable {
 
+    struct CursorLocation {
+        let row: Int
+        let column: Int
+    }
+
     let session: ShellSession
     let screen: TerminalScreen
 
