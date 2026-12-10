@@ -28,10 +28,12 @@ targets:
     platform: iOS
     sources:
       - path: App
-    resources:
       - path: LICENSE
+        buildPhase: resources
       - path: NOTICE.md
+        buildPhase: resources
       - path: Docs/ThirdPartyLicenses
+        buildPhase: resources
     dependencies:
       - package: TermuxCore
         product: TermuxCore

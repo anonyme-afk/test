@@ -63,7 +63,7 @@ enum WasmCommand {
             }
             let wasi = try WASIBridgeToHost(
                 args: [URL(fileURLWithPath: modulePath).lastPathComponent] + Array(args.dropFirst()),
-                environment: context.environment.values,
+                environment: context.environment,
                 preopens: preopens,
                 stdin: input,
                 stdout: output,
