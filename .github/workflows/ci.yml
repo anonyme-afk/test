@@ -72,6 +72,7 @@ jobs:
           xcodebuild \
             -project Toish.xcodeproj \
             -scheme Toish \
+            -skipPackagePluginValidation \
             -destination 'platform=iOS Simulator,name=iPhone 16' \
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO \
@@ -82,6 +83,7 @@ jobs:
           xcodebuild \
             -project Toish.xcodeproj \
             -scheme Toish \
+            -skipPackagePluginValidation \
             -destination 'platform=iOS Simulator,name=iPhone 16' \
             CODE_SIGNING_ALLOWED=NO \
             test
