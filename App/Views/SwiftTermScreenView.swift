@@ -21,7 +21,6 @@ struct SwiftTermScreenView: UIViewRepresentable {
         terminal.font = UIFont.monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular)
         terminal.nativeForegroundColor = UIColor(theme.foreground)
         terminal.nativeBackgroundColor = UIColor(theme.background)
-        terminal.copyOnSelect = .clipboard
         terminal.inputHandler = { [weak terminal, weak controller] data in
             guard let terminal, let controller else { return }
             let bytes = Array(data)
@@ -31,14 +30,14 @@ struct SwiftTermScreenView: UIViewRepresentable {
             if bytes == [27, 91, 65] || bytes == [27, 79, 65] ||
                 bytes == [27, 91, 66] || bytes == [27, 79, 66] || bytes == [9] {
                 let replacement = "\r\u{001B}[2K\(controller.promptText)\(controller.input)"
-                terminal.feed(byteArray: Array(replacement.utf8))
+                terminal.feed(byteArray: Array(replacement.utf8)[...])
             }
             if bytes == [3], !wasRunning {
-                terminal.feed(byteArray: Array(controller.promptText.utf8))
+                terminal.feed(byteArray: Array(controller.promptText.utf8)[...])
             }
         }
         let chunks = controller.terminalOutputSnapshot()
-        for chunk in chunks { terminal.feed(byteArray: Array(chunk.utf8)) }
+        for chunk in chunks { terminal.feed(byteArray: Array(chunk.utf8)[...]) }
         context.coordinator.renderedCount = chunks.count
         DispatchQueue.main.async { terminal.becomeFirstResponder() }
         return terminal
@@ -52,11 +51,11 @@ struct SwiftTermScreenView: UIViewRepresentable {
         let chunks = controller.terminalOutputSnapshot()
         guard context.coordinator.renderedCount < chunks.count else { return }
         for chunk in chunks[context.coordinator.renderedCount...] {
-            terminal.feed(byteArray: Array(chunk.utf8))
+            terminal.feed(byteArray: Array(chunk.utf8)[...])
         }
         context.coordinator.renderedCount = chunks.count
         if context.coordinator.renderedInput != input {
-            terminal.feed(byteArray: Array("\r\u{001B}[2K\(prompt)\(input)".utf8))
+            terminal.feed(byteArray: Array("\r\u{001B}[2K\(prompt)\(input)".utf8)[...])
             context.coordinator.renderedInput = input
         }
     }
@@ -67,13 +66,13 @@ struct SwiftTermScreenView: UIViewRepresentable {
         } else if bytes == [8] || bytes == [127] {
             terminal.feed(byteArray: [8, 32, 8])
         } else if bytes == [3] {
-            terminal.feed(byteArray: Array("^C\r\n".utf8))
+            terminal.feed(byteArray: Array("^C\r\n".utf8)[...])
         } else if bytes.first == 27 {
             return
         } else {
             let text = String(decoding: bytes, as: UTF8.self)
             let printable = String(text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
-            if !printable.isEmpty { terminal.feed(byteArray: Array(printable.utf8)) }
+            if !printable.isEmpty { terminal.feed(byteArray: Array(printable.utf8)[...]) }
         }
     }
 
