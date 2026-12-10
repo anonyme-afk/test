@@ -8,7 +8,8 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Keep queued macOS builds alive; cancelling one would also discard the IPA.
+  cancel-in-progress: false
 
 jobs:
   core-macos:
@@ -55,6 +56,7 @@ jobs:
   app-ios:
     name: iOS app (Xcode, simulator)
     runs-on: macos-15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
