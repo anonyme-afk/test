@@ -17,9 +17,6 @@ struct SwiftTermScreenView: UIViewRepresentable {
     /// controller (so the key bar works too), but the local echo is skipped
     /// because the server echoes them back.
     var isRemoteSession: Bool = false
-    /// When set, the caller installs its own output callback (the SSH
-    /// bridge) on the view's terminal.
-    var remoteOutputSource: (((ArraySlice<UInt8>) -> Void) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -28,14 +25,6 @@ struct SwiftTermScreenView: UIViewRepresentable {
         terminal.font = UIFont.monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular)
         terminal.nativeForegroundColor = UIColor(theme.foreground)
         terminal.nativeBackgroundColor = UIColor(theme.background)
-        if let remoteOutputSource {
-            // The remote session owns the screen: its bytes are fed verbatim
-            // by `TerminalController.receiveRemoteOutput`.
-            // The bridge already delivers on the main queue.
-            remoteOutputSource { bytes in
-                controller.receiveRemoteOutput(bytes)
-            }
-        }
         terminal.inputHandler = { [weak terminal, weak controller, isRemoteSession] data in
             guard let terminal, let controller else { return }
             if isRemoteSession {

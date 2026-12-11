@@ -79,14 +79,7 @@ private struct TerminalSessionView: View {
                 prompt: controller.promptText,
                 fontSize: model.fontSize,
                 theme: model.theme,
-                isRemoteSession: isInteractiveRemote,
-                // The closure only hands bytes on; it captures nothing that
-                // outlives the call, so no @escaping parameter is needed.
-                remoteOutputSource: isInteractiveRemote ? { bytes in
-                    // `onOutput` is an optional property: calling it as
-                    // `onOutput?(…)` would read it, so it is bound first.
-                    if let handler = ssh.onOutput { handler(bytes) }
-                } : nil
+                isRemoteSession: isInteractiveRemote
             )
             .overlay(alignment: .topTrailing) { runningBadge }
 
@@ -123,6 +116,11 @@ private struct TerminalSessionView: View {
               let request = try? ProfileLauncher.remoteRequest(for: profile) else { return }
         ssh.onNotice = { [weak controller] text in
             controller?.receiveRemoteOutput(ArraySlice(Array(text.utf8)))
+        }
+        // The bridge delivers on the main queue already, so the server's bytes
+        // go straight into the terminal's VT parser.
+        ssh.onOutput = { [weak controller] bytes in
+            controller?.receiveRemoteOutput(bytes)
         }
         // Keystrokes and the key bar both end up in handleTerminalInput, so
         // one sink covers them.
