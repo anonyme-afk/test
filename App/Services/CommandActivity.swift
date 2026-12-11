@@ -50,11 +50,16 @@ public struct CommandActivityAttributes: ActivityAttributes {
 /// Every method is a no-op when activities are not enabled or not permitted,
 /// which is the normal case on a device with the setting off: the app must
 /// never depend on one existing.
+/// The class is main-actor bound because ActivityKit is, but its initializer
+/// is not: `TerminalController` creates it from a plain property initializer,
+/// which runs outside any actor.
 @available(iOS 16.2, *)
 @MainActor
 final class CommandActivity {
 
     private var activity: Activity<CommandActivityAttributes>?
+
+    nonisolated init() {}
 
     func start(sessionTitle: String, command: String) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
@@ -103,6 +108,7 @@ final class CommandActivity {
 /// nothing, so the terminal code needs no `#if` around every use.
 @MainActor
 final class CommandActivity {
+    nonisolated init() {}
     func start(sessionTitle: String, command: String) {}
     func update(output: String) {}
     func finish(exitCode: Int32?) {}

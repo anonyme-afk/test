@@ -66,7 +66,7 @@ enum BackgroundScheduler {
             finished = true
             task.setTaskCompleted(success: success)
         }
-        task.expirationHandler {
+        task.expirationHandler = {
             NotificationCenter.default.post(name: .toishProcessingCancelRequested, object: nil)
             finish(false)
         }
