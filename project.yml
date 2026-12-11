@@ -86,8 +86,10 @@ targets:
             CFBundleTypeRole: Editor
         UIBackgroundModes:
           - fetch
+          - processing
         BGTaskSchedulerPermittedIdentifiers:
           - app.toish.refresh
+          - app.toish.processing
         ITSAppUsesNonExemptEncryption: false
         NSHumanReadableCopyright: "GPL-3.0. Independent work inspired by Termux; not affiliated with the Termux project."
 
