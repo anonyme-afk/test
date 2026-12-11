@@ -221,7 +221,33 @@ extension ShellInterpreter {
             // again on every call.
             context.commandRegistry.defineFunction(name, body: body)
             return 0
+
+        case .piped(let head, let tail):
+            // The head runs with its output captured, then the tail runs with
+            // that text as its standard input: the same chaining `a | b` does
+            // for two simple commands.
+            let collected = ShellIO.capturing()
+            let savedIO = context.io
+            context.io = collected.io
+            let status = executeNode(head, in: context)
+            context.io = savedIO
+            guard context.flow == nil, context.requestedExit == nil else { return status }
+            let input = collected.output()
+            return runSimpleWithInput(tail, input: input, in: context)
         }
+    }
+
+    /// Runs `text` with `input` as its standard input, so a pipeline tail sees
+    /// what the head produced.
+    @discardableResult
+    func runSimpleWithInput(_ text: String, input: String, in context: ShellContext) -> Int32 {
+        let savedStdin = context.io.stdin
+        let savedIO = context.io
+        var io = context.io
+        io.stdin = { input }
+        context.io = io
+        defer { context.io = savedIO; _ = savedStdin }
+        return runText(text, in: context)
     }
 
     /// Expands a word list the way the tokenizer would, without running

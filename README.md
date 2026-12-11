@@ -191,7 +191,7 @@ swift run termux-shell -c "printf 'b\na\n' > f | cat f | sort"
 ```
 
 Measured on the development host (Windows 11, Swift 6.4.3, MSVC 14.44):
-**250 tests, 0 failures**, 73 Swift files, 15,959 lines. Six SSH tests are
+**252 tests, 0 failures**, 73 Swift files, 15,959 lines. Six SSH tests are
 skipped on Windows: swift-nio-ssh's CSPRNG only supports Darwin, Linux and
 Android, so the SSH stack traps at startup there. They run in CI on macOS and
 Linux.
@@ -238,7 +238,7 @@ built it must say so.
 
 **Executed and observed:**
 
-- 250 unit and end-to-end tests on Windows, 0 failures, with 6 SSH tests
+- 252 unit and end-to-end tests on Windows, 0 failures, with 6 SSH tests
   skipped: swift-nio-ssh has no CSPRNG for Windows, so the SSH stack cannot
   start there. The suite covers the core, shell, profiles, screen, remote
   backend, shell enhancements, control flow, deep links, `apt` and SSH keys.

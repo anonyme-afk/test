@@ -2,7 +2,7 @@
 
 Date: 2026-12-10.
 Scope: functional and UX testing of the Toish core and the iOS app sources.
-Verdict: **the portable core builds and its 250 tests pass on Windows (6 SSH tests skipped, because swift-nio-ssh has no CSPRNG there); the iOS integrations parse but the app has not been built with Xcode or run on a device/simulator because this host has no Xcode.**
+Verdict: **the portable core builds and its 252 tests pass on Windows (6 SSH tests skipped, because swift-nio-ssh has no CSPRNG there); the iOS integrations parse but the app has not been built with Xcode or run on a device/simulator because this host has no Xcode.**
 
 ---
 

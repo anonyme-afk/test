@@ -349,6 +349,10 @@ public struct ShellInterpreter {
                     commandRegistry: context.commandRegistry,
                     session: context.session
                 )
+                // The first stage of a pipeline reads what the whole
+                // pipeline was given: without this, `sort | head -1` ran
+                // `sort` with no input at all.
+                stageContext.io.stdin = context.io.stdin
                 stageContext.cancellation = context.cancellation
                 stageContext.jobTable = context.jobTable
                 status = runSingle(command, input: input, in: stageContext)

@@ -178,6 +178,22 @@ final class ShellControlFlowTests: XCTestCase {
         ])
     }
 
+    // MARK: - compound commands in pipelines
+
+    func testLoopOutputFeedsTheFollowingCommand() {
+        let session = makeSession()
+        // The loop and the filter used to be two unrelated commands, so the
+        // pipe printed everything, and `sort` ran with no input at all.
+        XCTAssertEqual(output(session, "for f in a b c; do echo $f; done | grep b"), "b")
+        XCTAssertEqual(output(session, "if true; then echo x; echo y; fi | wc -l"), "2")
+        XCTAssertEqual(output(session, "for i in 3 1 2; do echo $i; done | sort | head -n 1"), "1")
+    }
+
+    func testACompoundCommandWithoutPipeStillRunsAlone() {
+        let session = makeSession()
+        XCTAssertEqual(output(session, "for x in 1 2; do echo $x; done; echo after"), "1\n2\nafter")
+    }
+
     // MARK: - glob
 
     func testGlobMatching() {

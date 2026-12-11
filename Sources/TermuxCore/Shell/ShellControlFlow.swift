@@ -41,6 +41,10 @@ public indirect enum ShellNode: Equatable, Sendable {
     case group([ShellNode])
     case subshell([ShellNode])
     case negate([ShellNode])
+    /// A compound command feeding a pipeline, as in
+    /// `for f in *; do echo $f; done | grep x`. The tail is raw text run with
+    /// the head's output as its standard input.
+    case piped(head: ShellNode, tail: String)
 }
 
 public enum ShellStructureError: Error, Equatable, CustomStringConvertible {
@@ -377,7 +381,8 @@ public enum ShellControlFlowParser {
                     }
                     if openers.contains(text) {
                         flushPending()
-                        nodes.append(try parseCommand())
+                        let command = try parseCommand()
+                        nodes.append(try attachPipeline(to: command))
                         continue
                     }
                     pending.append(token)
@@ -396,7 +401,7 @@ public enum ShellControlFlowParser {
                         continue
                     }
                     flushPending()
-                    nodes.append(try parseCommand())
+                    nodes.append(try attachPipeline(to: try parseCommand()))
                 case .rightParen, .doubleSemicolon:
                     // Belongs to the enclosing construct.
                     flushPending()
@@ -418,6 +423,29 @@ public enum ShellControlFlowParser {
             }
             flushPending()
             return nodes
+        }
+
+        /// If a `|` follows the compound command just parsed, gathers the rest
+        /// of that pipeline into a `.piped` node.
+        ///
+        /// Without this, `for … done | grep x` printed everything: the loop and
+        /// the filter were two separate commands, so the pipe had nothing to
+        /// connect.
+        mutating func attachPipeline(to head: ShellNode) throws -> ShellNode {
+            var collected: [ShellStructure.Token] = []
+            while let token = peek(), token == .pipe {
+                collected.append(token)
+                index += 1
+                while index < tokens.count {
+                    if case .semicolon = tokens[index] { break }
+                    collected.append(tokens[index])
+                    index += 1
+                }
+            }
+            guard !collected.isEmpty else { return head }
+            // Drop the leading `|`: the tail is what runs after the head.
+            let tail = ShellControlFlowParser.render(Array(collected.dropFirst()))
+            return .piped(head: head, tail: tail)
         }
 
         mutating func parseCommand() throws -> ShellNode {
