@@ -2,8 +2,19 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
-    @State private var section: Section = .home
+    @State private var section: Section = initialSection
     @State private var showSettings = false
+
+    /// The tab to open first.
+    ///
+    /// `TOISH_START_TAB` selects it, which is what lets a screenshot run open
+    /// each screen without clicking, and what a deep link could use later.
+    /// An unknown value falls back to Home rather than an empty screen.
+    private static var initialSection: Section {
+        guard let name = ProcessInfo.processInfo.environment["TOISH_START_TAB"],
+              let match = Section(rawValue: name) else { return .home }
+        return match
+    }
 
     /// Five tabs is the iOS limit. A sixth would be buried behind a "More"
     /// tab that hides its own navigation title, so Settings is a sheet
