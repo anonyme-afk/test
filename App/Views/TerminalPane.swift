@@ -83,7 +83,9 @@ private struct TerminalSessionView: View {
                 // The closure only hands bytes on; it captures nothing that
                 // outlives the call, so no @escaping parameter is needed.
                 remoteOutputSource: isInteractiveRemote ? { bytes in
-                    ssh.onOutput?(bytes)
+                    // `onOutput` is an optional property: calling it as
+                    // `onOutput?(…)` would read it, so it is bound first.
+                    if let handler = ssh.onOutput { handler(bytes) }
                 } : nil
             )
             .overlay(alignment: .topTrailing) { runningBadge }
