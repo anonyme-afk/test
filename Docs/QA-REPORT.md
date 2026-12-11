@@ -166,7 +166,7 @@ All five are covered by regression tests so they cannot come back silently.
 | --- | --- |
 | Test functions | 200 (159 core + 26 remote-backend + 15 shell-enhancement tests) |
 | Result | **200 passed, 0 failed** |
-| Files under test | 77 Swift files (core, CLI, app, tests), 16,563 lines |
+| Files under test | 77 Swift files (core, CLI, app, tests), 16,589 lines |
 | Commands implemented | 66 (62 in `Commands/` + 4 job-control commands in `Shell/JobControl.swift`) |
 | Structure checker | 56 files checked, 0 problems |
 
@@ -347,3 +347,29 @@ against Apple's documentation and against a shipped AI app's own docs:
 Honest limits, stated by Apple and by other apps' docs alike: a Live Activity
 does not extend execution, and iOS gives no guarantee of continuous running.
 The queue is what actually survives a suspension; the activity only reports it.
+
+## 12. First real Xcode build (2026-12-11, on a Mac)
+
+The app was finally built with Xcode 27.2 on an Apple-silicon Mac over SSH.
+This is what the earlier sections could not do.
+
+| Check | Result |
+| --- | --- |
+| `swift test` (macOS, arm64) | **258 tests, 0 failures** (the 6 SSH tests that skip on Windows run here) |
+| `xcodegen generate` | succeeded, including the widget extension target |
+| `xcodebuild -scheme Toish -destination 'generic/platform=iOS'` | **BUILD SUCCEEDED** |
+| Running the app | not done: no simulator runtime is installed on that Mac |
+
+Four compile errors were found that `swiftc -parse` cannot see, and all were
+fixed (commits `ae9bef1`, `070c14e`, `0b5e8af`, `3fdeaaa`):
+
+1. `CommandActivity()` built outside the MainActor: `init` made `nonisolated`.
+2. `@escaping` on an optional closure property (redundant), and a
+   `ViewBuilder` parameter captured in `remoteOutputSource`.
+3. `task.expirationHandler { … }`: it is a property, so the closure is assigned.
+4. `ssh.onOutput?(bytes)` read the optional property instead of calling it;
+   the indirection was removed and the controller sets the handler itself.
+
+One SSH hang was also found and fixed (`7bf5695`): a refused handshake closed
+the connection without answering the channel request, so `SSHSession.open`
+waited forever. Each reply now fails on channel close or after 15 s.
