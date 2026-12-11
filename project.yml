@@ -114,11 +114,18 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.toish.client.widgets
         INFOPLIST_KEY_CFBundleDisplayName: Toish Activity
-        GENERATE_INFOPLIST_FILE: YES
-        # A widget extension is declared entirely through build settings, so
-        # there is no hand-written plist that could also be copied into the app.
-        INFOPLIST_KEY_NSExtension_NSExtensionPointIdentifier: com.apple.widgetkit-extension
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
+        # The extension point has to be a real NSExtension dictionary:
+        # `INFOPLIST_KEY_NSExtension_...` is not expanded by Xcode, and the
+        # install then fails with "Invalid placeholder attributes".
+        GENERATE_INFOPLIST_FILE: NO
+    info:
+      path: App/Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Toish Activity
+        NSSupportsLiveActivities: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
 
   ToishTests:
     type: bundle.unit-test
