@@ -20,6 +20,8 @@ final class AppModel: ObservableObject {
 
     let store: SessionStore
     let filesystem: LocalFileSystem
+    /// Where each session's pending commands are kept between launches.
+    let commandQueueStore: CommandQueueStore
     var remoteTransport: RemoteTransport? {
         didSet {
             capabilities = BackendCapability.current(hasRemoteTransport: remoteTransport != nil)
@@ -36,6 +38,7 @@ final class AppModel: ObservableObject {
 
         self.filesystem = LocalFileSystem(root: root)
         self.store = SessionStore(directory: support)
+        self.commandQueueStore = CommandQueueStore(directory: support + "/queues")
         self.remoteTransport = NIOSSHRemoteTransport()
         self.capabilities = BackendCapability.current(hasRemoteTransport: true)
 

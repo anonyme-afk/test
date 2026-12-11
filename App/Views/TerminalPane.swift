@@ -103,6 +103,10 @@ private struct TerminalSessionView: View {
                 // MainActor hop keeps that true if the queue ever changes.
                 Task { @MainActor in model.persist(session) }
             }
+            // The queue of the previous launch runs again before new input:
+            // lines typed just before iOS suspended the app were saved, not run.
+            controller.queueStore = model.commandQueueStore
+            controller.restoreQueue()
             startInteractiveRemoteIfNeeded()
         }
         .onDisappear { ssh.close() }

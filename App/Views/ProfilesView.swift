@@ -8,6 +8,9 @@ struct ProfilesView: View {
     @State private var creatingNew = false
     @State private var showingImporter = false
     @State private var showingExporter = false
+    /// Built once when Export is tapped. Computing it in the view body wrote a
+    /// temporary file on every redraw and could hand `fileExporter` nil.
+    @State private var exportedDocument: JSONDocument?
 
     var body: some View {
         NavigationStack {
@@ -74,7 +77,17 @@ struct ProfilesView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Button("Import JSON…") { showingImporter = true }
-                        Button("Export all…") { showingExporter = true }
+                        Button("Export all…") {
+                            exportedDocument = model.exportProfiles([]).flatMap { JSONDocument(url: $0) }
+                            showingExporter = exportedDocument != nil
+                        }
+                        // The standard iOS way out: AirDrop, Messages, Mail,
+                        // Save to Files, any other app. The JSON is encoded
+                        // only when the share actually happens.
+                        ShareLink(
+                            item: JSONExport(profiles: model.profiles),
+                            preview: SharePreview("Toish profiles")
+                        ) { Label("Share…", systemImage: "square.and.arrow.up") }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
@@ -105,10 +118,12 @@ struct ProfilesView: View {
             }
             .fileExporter(
                 isPresented: $showingExporter,
-                document: model.exportProfiles([]).flatMap { JSONDocument(url: $0) },
+                document: exportedDocument,
                 contentType: .json,
                 defaultFilename: "profiles"
-            ) { _ in }
+            ) { _ in
+                exportedDocument = nil
+            }
         }
     }
 
@@ -144,6 +159,26 @@ struct ProfilesView: View {
             model.launch(profile)
         } else {
             editing = profile
+        }
+    }
+}
+
+/// A profile export that is only written to a file when it is actually shared.
+///
+/// `Transferable` with a `FileRepresentation` is the template's idiom: the body
+/// runs on demand, so nothing touches the disk while SwiftUI redraws.
+struct JSONExport: Transferable {
+    let profiles: [Profile]
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .json) { export in
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = (try? encoder.encode(export.profiles)) ?? Data("[]".utf8)
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("toish-profiles-\(UUID().uuidString).json")
+            try data.write(to: url, options: .atomic)
+            return SentTransferredFile(url)
         }
     }
 }

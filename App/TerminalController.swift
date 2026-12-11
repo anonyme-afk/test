@@ -61,6 +61,17 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
     /// Lines submitted but not started. Main queue only.
     private var pendingLines: [String] = []
 
+    /// Where the queue is written so a suspension does not lose typed input.
+    /// Nil disables persistence, which is what tests and the CLI want.
+    var queueStore: CommandQueueStore?
+
+    /// Shows a long command on the Lock Screen. Display only: it never keeps
+    /// the app running, it just reports what is happening.
+    let commandActivity = CommandActivity()
+    /// A command shorter than this does not get a Live Activity: flashing one
+    /// for every `ls` would be noise, and iOS rate-limits them anyway.
+    private let activityThreshold: TimeInterval = 1
+
     private var historyCursor: Int?
     private var terminalChunks: [String] = []
     private var pendingTerminalInput = ""
@@ -185,6 +196,28 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
     private func enqueue(_ line: String) {
         pendingLines.append(line)
         queuedCount = pendingLines.count
+        saveQueue()
+        startNextIfIdle()
+    }
+
+    /// Writes the pending lines to disk. Called on every change to the queue, so
+    /// the file always matches what is about to run.
+    private func saveQueue() {
+        guard let queueStore else { return }
+        queueStore.save(CommandQueue(lines: pendingLines), for: session.id)
+    }
+
+    /// Restores the lines left over from before a suspension and starts them.
+    ///
+    /// Called once when the view appears, before anything else is queued: the
+    /// running command of the previous launch is gone (iOS killed the process),
+    /// but what the user typed after it is not.
+    func restoreQueue() {
+        guard let queueStore, let saved = queueStore.load(for: session.id), !saved.isEmpty else { return }
+        // The first line was the running one last time; it never finished, so
+        // it is put back at the front to run again rather than lost.
+        pendingLines = saved.lines
+        queuedCount = pendingLines.count
         startNextIfIdle()
     }
 
@@ -201,6 +234,7 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
     func stop() {
         pendingLines.removeAll()
         queuedCount = 0
+        saveQueue()
         session.cancel()
     }
 
@@ -208,8 +242,21 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
         guard !isRunning, !pendingLines.isEmpty else { return }
         let line = pendingLines.removeFirst()
         queuedCount = pendingLines.count
+        saveQueue()
         isRunning = true
 
+        let startedAt = Date()
+        // Captured by the worker closure and by the main-queue completion:
+        // the box keeps them sharing one value without a data race.
+        final class ActivityState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var started = false
+            var startedFlag: Bool {
+                get { lock.withLock { started } }
+                set { lock.withLock { started = newValue } }
+            }
+        }
+        let activity = ActivityState()
         workQueue.async { [weak self] in
             guard let self else { return }
             let status = self.session.run(line) { entry in
@@ -221,6 +268,15 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
                     self.terminalChunks.append(text)
                     self.terminalRevision &+= 1
                     self.revision &+= 1
+                    // A command that is still running after the threshold gets
+                    // an activity; later output updates it.
+                    if !activity.startedFlag, Date().timeIntervalSince(startedAt) >= self.activityThreshold {
+                        activity.startedFlag = true
+                        self.commandActivity.start(sessionTitle: self.session.title, command: line)
+                    }
+                    if activity.startedFlag {
+                        self.commandActivity.update(output: text)
+                    }
                 }
             }
             _ = status
@@ -233,6 +289,9 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
                 }
                 self.revision &+= 1
                 self.isRunning = false
+                if activity.startedFlag {
+                    self.commandActivity.finish(exitCode: status)
+                }
                 self.onCommandFinished?()
                 self.startNextIfIdle()
             }

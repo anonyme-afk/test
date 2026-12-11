@@ -109,7 +109,11 @@ The engine is real, not a mock, and it is tested:
   file to the index, not to a publisher, so the index URL is the trust anchor.
 - **No unlimited background execution.** iOS suspends the app within seconds of
   leaving the foreground. Sessions are *snapshotted and restored*, not run as
-  daemons. A timeout that outlives the app is a remote profile's job.
+  daemons. A timeout that outlives the app is a remote profile's job. What the
+  app does use honestly: `BGProcessingTask` for minutes of work when the system
+  grants it, a persisted command queue so typed-but-unrun lines survive a
+  suspension, and a Live Activity that *shows* a running command on the Lock
+  Screen (display only, never a way to keep running).
 - **WASI modules run in-process with WasmKit** on Apple platforms. `wasm <module.wasm> [args…]` runs a module stored in the app filesystem; it is interpreted, not a downloaded native executable. The `external` backend remains unavailable. Windows builds omit WasmKit because its dependency graph does not compile with the Windows Swift toolchain.
 - **SSH is implemented with swift-nio-ssh** and validates a pinned server host key before authenticating. Password and public-key credentials (Ed25519, ECDSA P-256/P-384/P-521) are stored by Keychain reference, and `SSHSession` keeps a channel open with an allocated **PTY**, so interactive programs on a remote host (`vim`, `htop`, `tmux`) work. `RemoteTransport` still covers one-shot exec requests. Limitations: agent and keyboard-interactive auth are not supported (swift-nio-ssh implements public-key, password and host-based only), the private key must be unencrypted OpenSSH format, and SFTP/port forwarding are not implemented. The SSH stack has no CSPRNG on Windows, so its tests run on macOS and Linux only.
 
@@ -191,7 +195,7 @@ swift run termux-shell -c "printf 'b\na\n' > f | cat f | sort"
 ```
 
 Measured on the development host (Windows 11, Swift 6.4.3, MSVC 14.44):
-**252 tests, 0 failures**, 73 Swift files, 15,959 lines. Six SSH tests are
+**258 tests, 0 failures**, 77 Swift files, 16,563 lines. Six SSH tests are
 skipped on Windows: swift-nio-ssh's CSPRNG only supports Darwin, Linux and
 Android, so the SSH stack traps at startup there. They run in CI on macOS and
 Linux.
@@ -238,13 +242,13 @@ built it must say so.
 
 **Executed and observed:**
 
-- 252 unit and end-to-end tests on Windows, 0 failures, with 6 SSH tests
+- 258 unit and end-to-end tests on Windows, 0 failures, with 6 SSH tests
   skipped: swift-nio-ssh has no CSPRNG for Windows, so the SSH stack cannot
   start there. The suite covers the core, shell, profiles, screen, remote
   backend, shell enhancements, control flow, deep links, `apt` and SSH keys.
 - A scripted journey through the real CLI covering navigation, file operations,
   pipelines, redirections, environment, aliases, history and `exit`.
-- A structure checker over all 73 Swift files: no `fork`, no `posix_spawn`, no
+- A structure checker over all 77 Swift files: no `fork`, no `posix_spawn`, no
   literal credential, every skill file well formed.
 
 **Not executed, for lack of a Mac:**

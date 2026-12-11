@@ -2,7 +2,7 @@
 
 Date: 2026-12-10.
 Scope: functional and UX testing of the Toish core and the iOS app sources.
-Verdict: **the portable core builds and its 252 tests pass on Windows (6 SSH tests skipped, because swift-nio-ssh has no CSPRNG there); the iOS integrations parse but the app has not been built with Xcode or run on a device/simulator because this host has no Xcode.**
+Verdict: **the portable core builds and its 258 tests pass on Windows (6 SSH tests skipped, because swift-nio-ssh has no CSPRNG there); the iOS integrations parse but the app has not been built with Xcode or run on a device/simulator because this host has no Xcode.**
 
 ---
 
@@ -166,7 +166,7 @@ All five are covered by regression tests so they cannot come back silently.
 | --- | --- |
 | Test functions | 200 (159 core + 26 remote-backend + 15 shell-enhancement tests) |
 | Result | **200 passed, 0 failed** |
-| Files under test | 73 Swift files (core, CLI, app, tests), 16,033 lines |
+| Files under test | 77 Swift files (core, CLI, app, tests), 16,563 lines |
 | Commands implemented | 66 (62 in `Commands/` + 4 job-control commands in `Shell/JobControl.swift`) |
 | Structure checker | 56 files checked, 0 problems |
 
@@ -271,7 +271,7 @@ interaction, because no simulator is available on this host.
 
 ## 8. Honest overall assessment
 
-The engine is in good shape: 252 tests pass, a 49-command journey runs
+The engine is in good shape: 258 tests pass, a 49-command journey runs
 correctly, and the five bugs this pass found are fixed and pinned by tests.
 The credential path is sound by construction (secrets only by Keychain
 reference, and redacted from the transcript before it is written).
@@ -331,3 +331,19 @@ What changed, and what was actually run for each item.
   only.
 - **Real remote host**: no SSH server runs on this machine, so no interactive
   `vim`/`tmux` session was exercised for real.
+
+## 11. Background-survival pass (2026-12-10)
+
+What was added, following what a mainstream iOS app actually does, checked
+against Apple's documentation and against a shipped AI app's own docs:
+
+| Addition | Where | Verified |
+| --- | --- | --- |
+| `BGProcessingTask` (`app.toish.processing`) | `App/BackgroundScheduler.swift`, `project.yml` | registered, Info.plist keys added; runs only on a device |
+| Persisted command queue | `CommandQueue`/`CommandQueueStore` in the core, wired in `TerminalController` | 6 unit tests, plus the full suite |
+| Live Activity for long commands | `App/Services/CommandActivity.swift`, `App/Widget/ToishWidgets.swift`, a widget extension target | `swiftc -parse` only: ActivityKit and WidgetKit need Xcode |
+| Native share of a profile export | `JSONExport` (`Transferable`) + `ShareLink` in `ProfilesView` | `swiftc -parse` only |
+
+Honest limits, stated by Apple and by other apps' docs alike: a Live Activity
+does not extend execution, and iOS gives no guarantee of continuous running.
+The queue is what actually survives a suspension; the activity only reports it.

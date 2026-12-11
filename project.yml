@@ -39,6 +39,8 @@ targets:
         product: TermuxCore
       - package: SwiftTerm
         product: SwiftTerm
+      - target: ToishWidgets
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.toish.client
@@ -91,7 +93,31 @@ targets:
           - app.toish.refresh
           - app.toish.processing
         ITSAppUsesNonExemptEncryption: false
+        # Live Activities: display only, never a way to keep running.
+        NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: false
         NSHumanReadableCopyright: "GPL-3.0. Independent work inspired by Termux; not affiliated with the Termux project."
+
+  ToishWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: App/Widget
+      # Shared with the app: the activity type must be the same on both sides.
+      - path: App/Services/CommandActivity.swift
+    dependencies: []
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.toish.client.widgets
+        INFOPLIST_KEY_CFBundleDisplayName: Toish Activity
+        GENERATE_INFOPLIST_FILE: YES
+    info:
+      path: App/Widget/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        # The widget shows a running command, so it needs the app's activity type.
+        NSSupportsLiveActivities: true
 
   ToishTests:
     type: bundle.unit-test
