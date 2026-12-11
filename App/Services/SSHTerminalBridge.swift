@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import TermuxCore
 
 /// Drives an interactive SSH session for a terminal view.
@@ -10,14 +11,31 @@ import TermuxCore
 ///
 /// It is kept separate from `TerminalController` so the local shell keeps its
 /// synchronous, testable path, and a remote session is an explicit choice.
-final class SSHTerminalBridge: @unchecked Sendable {
+/// It conforms to `ObservableObject` only so SwiftUI can own its lifetime
+/// through `@StateObject`: a terminal bridge must survive view re-creation, and
+/// it publishes nothing (the terminal itself is the UI).
+final class SSHTerminalBridge: ObservableObject, @unchecked Sendable {
 
     /// Bytes from the server: feed them to the terminal view as-is.
+    /// Always delivered on the main queue.
     var onOutput: ((ArraySlice<UInt8>) -> Void)?
     /// Called once when the session ends, with the exit status if known.
+    /// Always delivered on the main queue.
     var onClose: ((Int32?) -> Void)?
-    /// Connection progress and errors, shown in the terminal like a shell notice.
+    /// Connection progress and errors, shown in the terminal like a shell
+    /// notice. Always delivered on the main queue.
     var onNotice: ((String) -> Void)?
+
+    /// The one place that crosses from the network threads to the UI: the
+    /// terminal screen and every published property must only be touched on
+    /// the main queue.
+    private func deliver(_ action: @escaping @Sendable () -> Void) {
+        if Thread.isMainThread {
+            action()
+        } else {
+            DispatchQueue.main.async(execute: action)
+        }
+    }
 
     private var session: SSHSession?
     private let lock = NSLock()
@@ -42,10 +60,12 @@ final class SSHTerminalBridge: @unchecked Sendable {
                     credential: credential,
                     columns: columns,
                     rows: rows,
-                    onOutput: { [weak self] bytes in self?.onOutput?(bytes) },
+                    onOutput: { [weak self] bytes in
+                        self?.deliver { self?.onOutput?(bytes) }
+                    },
                     onClose: { [weak self] status in
                         self?.lock.withLock { self?.isOpen = false }
-                        self?.onClose?(status)
+                        self?.deliver { self?.onClose?(status) }
                     }
                 )
                 self.lock.withLock { self.isOpen = true }

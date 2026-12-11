@@ -79,7 +79,7 @@ private struct TerminalSessionView: View {
                 prompt: controller.promptText,
                 fontSize: model.fontSize,
                 theme: model.theme,
-                remoteInputByteSink: isInteractiveRemote ? { bytes in ssh.write(bytes) } : nil,
+                isRemoteSession: isInteractiveRemote,
                 remoteOutputSource: isInteractiveRemote ? { consume in
                     ssh.onOutput = consume
                 } : nil
@@ -115,6 +115,11 @@ private struct TerminalSessionView: View {
               let request = try? ProfileLauncher.remoteRequest(for: profile) else { return }
         ssh.onNotice = { [weak controller] text in
             controller?.receiveRemoteOutput(ArraySlice(Array(text.utf8)))
+        }
+        // Keystrokes and the key bar both end up in handleTerminalInput, so
+        // one sink covers them.
+        controller.remoteInputByteSink = { [weak ssh] bytes in
+            ssh?.write(bytes)
         }
         ssh.open(
             request: request,
