@@ -99,6 +99,13 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
     /// in-process shell. Remote commands are sent when Return is pressed.
     func handleTerminalInput(_ data: ArraySlice<UInt8>) {
         let bytes = Array(data)
+        // In an interactive SSH session the remote side owns the line
+        // discipline: keys go up unchanged, and the local echo and history
+        // below must not run, or the user would see everything twice.
+        if let remote = remoteInputByteSink {
+            remote(data)
+            return
+        }
         if bytes == [27, 91, 65] || bytes == [27, 79, 65] {
             recallPrevious()
             pendingTerminalInput = input
@@ -137,6 +144,18 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// When set, keystrokes are sent here instead of running the local shell.
+    var remoteInputByteSink: ((ArraySlice<UInt8>) -> Void)?
+
+    /// When set, raw output from a remote session is fed to the terminal.
+    func receiveRemoteOutput(_ bytes: ArraySlice<UInt8>) {
+        let text = String(decoding: bytes, as: UTF8.self)
+        screen.feed(text)
+        terminalChunks.append(text)
+        terminalRevision &+= 1
+        revision &+= 1
     }
 
     /// Copies the session fields the UI shows into published properties.

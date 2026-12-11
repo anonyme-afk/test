@@ -13,6 +13,13 @@ struct SwiftTermScreenView: UIViewRepresentable {
     let prompt: String
     let fontSize: Double
     let theme: AppTheme
+    /// When set, keystrokes go straight to a remote PTY instead of the
+    /// in-process shell, and the local echo is skipped because the server
+    /// echoes them back.
+    var remoteInputByteSink: ((ArraySlice<UInt8>) -> Void)?
+    /// When set, the caller installs its own output callback (the SSH
+    /// bridge) on the view's terminal.
+    var remoteOutputSource: (((ArraySlice<UInt8>) -> Void) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -21,8 +28,21 @@ struct SwiftTermScreenView: UIViewRepresentable {
         terminal.font = UIFont.monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular)
         terminal.nativeForegroundColor = UIColor(theme.foreground)
         terminal.nativeBackgroundColor = UIColor(theme.background)
-        terminal.inputHandler = { [weak terminal, weak controller] data in
+        if let remoteOutputSource {
+            // The remote session owns the screen: its bytes are fed verbatim
+            // by `TerminalController.receiveRemoteOutput`.
+            remoteOutputSource { bytes in
+                DispatchQueue.main.async {
+                    controller.receiveRemoteOutput(bytes)
+                }
+            }
+        }
+        terminal.inputHandler = { [weak terminal, weak controller, remoteInputByteSink] data in
             guard let terminal, let controller else { return }
+            if let remoteInputByteSink {
+                remoteInputByteSink(data)
+                return
+            }
             let bytes = Array(data)
             let wasRunning = controller.isRunning
             controller.handleTerminalInput(bytes[...])

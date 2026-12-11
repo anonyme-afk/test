@@ -119,6 +119,19 @@ public final class ShellSession: Identifiable {
         env.values
     }
 
+    /// Environment used for expansion: the session's variables plus the
+    /// positional parameters ($1…, $#, $@) of the running script or function.
+    var parseEnvironment: [String: String] {
+        var values = env.values
+        for (key, value) in ShellEnvironment.positionalEnvironment(positional) {
+            values[key] = value
+        }
+        return values
+    }
+
+    /// $1, $2, … for the current script, sourced file or function call.
+    public var positional: [String] = []
+
     /// The prompt string, e.g. `~/Documents $ `.
     public var prompt: String {
         let cwd = filesystem.currentDirectory
@@ -137,7 +150,7 @@ public final class ShellSession: Identifiable {
     /// forwarded to `onOutput` so a terminal view can render it live.
     @discardableResult
     public func run(_ line: String, onOutput: ((TranscriptEntry) -> Void)? = nil) -> Int32 {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return lastExitCode }
 
         // A fresh line always starts uncancelled, whatever the previous one did.
@@ -155,35 +168,49 @@ public final class ShellSession: Identifiable {
         defer { activeOutput = previousOutput }
 
         history.append(trimmed)
-        append(.init(stream: .input, text: prompt + trimmed + "\n"), onOutput: effectiveOutput)
+        let shownPrompt = continuation.isEmpty ? prompt : continuationPrompt
+        append(.init(stream: .input, text: shownPrompt + trimmed + "\n"), onOutput: effectiveOutput)
 
         if let transport = remoteTransport, let profile = remoteProfile {
             return runRemoteLine(trimmed, profile: profile, transport: transport, onOutput: effectiveOutput)
         }
 
-        let script: ShellScript
-        do {
-            script = try ShellParser.parse(
-                line: trimmed,
-                environment: env.values,
-                home: filesystem.home,
-                lastExitCode: lastExitCode,
-                commandSubstituter: { [weak self] inner in
-                    self?.evaluateSubstitution(inner) ?? ""
-                }
-            )
-        } catch {
-            append(.init(stream: .error, text: "\(error)\n"), onOutput: effectiveOutput)
-            lastExitCode = 2
-            return 2
+        // A line that arrives while a construct is open completes it: the whole
+        // text runs as one unit, and the individual lines are never re-echoed.
+        // While it is still open (an `if` with no `fi` yet), it keeps waiting
+        // instead of running a half-parsed block.
+        if !continuation.isEmpty {
+            continuation.append(trimmed)
+            let whole = continuation.joined(separator: "\n")
+            continuation.removeAll()
+            if isStructurallyIncomplete(whole) {
+                continuation.append(whole)
+                return 0
+            }
+            trimmed = whole
+        } else if isStructurallyIncomplete(trimmed) {
+            continuation.append(trimmed)
+            return 0
         }
 
+        // The line runs command by command, each one expanded just before it
+        // executes, so `y=1; echo $y` prints and `$?` is the previous status.
+        // Compound commands (`if`, `for`, `while`, `case`, functions...) are
+        // re-expanded while they run, which is what makes a loop body see the
+        // variables of the previous iteration.
         status = .running
         let io = ShellIO(
             stdout: { [weak self] text in self?.append(.init(stream: .output, text: text), onOutput: effectiveOutput) },
             stderr: { [weak self] text in self?.append(.init(stream: .error, text: text), onOutput: effectiveOutput) }
         )
+        let context = makeContext(io: io)
+        let code = interpreter.executeLine(trimmed, in: context)
+        return finish(script: code, context: context)
+    }
 
+    /// Builds the context a command line runs in, with the session's
+    /// cancellation, jobs and positional parameters attached.
+    private func makeContext(io: ShellIO) -> ShellContext {
         let context = ShellContext(
             filesystem: filesystem,
             environment: env,
@@ -193,31 +220,92 @@ public final class ShellSession: Identifiable {
         )
         context.cancellation = cancellation
         context.jobTable = jobs
+        context.positional = positional
+        return context
+    }
 
-        let code = interpreter.execute(script, in: context)
+    /// Common bookkeeping after a line ran: environment, exit status and the
+    /// signals that outlive a single command.
+    private func finish(script code: Int32, context: ShellContext) -> Int32 {
         env["PWD"] = filesystem.currentDirectory
         lastExitCode = context.requestedExit ?? code
         if context.requestedExit != nil {
             exitRequested = true
         }
+        // A `return` outside a function leaves the sourced script or the line
+        // that ran it; nothing else may keep it on the context.
+        if case .return? = context.flow {
+            context.flow = nil
+        }
         status = .ready
         return lastExitCode
     }
 
-    private func evaluateSubstitution(_ commandLine: String) -> String {
+    /// True while a compound command is open across several lines.
+    public var isAwaitingMoreInput: Bool { !continuation.isEmpty }
+
+    /// What to show instead of the prompt while waiting for the rest of a
+    /// construct.
+    public var continuationPrompt: String { "> " }
+
+    private var continuation: [String] = []
+
+    /// True when `text` ends inside a block that still needs its closing
+    /// keyword (`if` without `fi`, `for` without `done`).
+    ///
+    /// An unterminated quote is *not* a continuation: it is reported as the
+    /// error it is, which is what a one-shot line and the CLI expect.
+    private func isStructurallyIncomplete(_ text: String) -> Bool {
+        guard let tokens = try? ShellStructure.tokenize(text) else { return false }
+        guard ShellControlFlowParser.isCompound(tokens) else { return false }
+        do {
+            _ = try ShellControlFlowParser.parse(tokens)
+            return false
+        } catch ShellStructureError.incomplete {
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Runs a `$( … )` substitution in this session and returns its output.
+    public func substitute(_ commandLine: String) -> String {
         guard substitutionDepth < 16 else { return "" }
         let trimmed = commandLine.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         substitutionDepth += 1
         defer { substitutionDepth -= 1 }
 
+        // A substitution may itself be a compound command (`$(for … done)`),
+        // so it goes through the same structural path as a typed line.
+        if let nodes = try? ShellControlFlowParser.structure(trimmed), !nodes.isEmpty,
+           nodes.contains(where: { node in
+               if case .simple = node { return false }
+               return true
+           }) {
+            let collected = ShellIO.capturing()
+            let context = ShellContext(
+                filesystem: filesystem,
+                environment: env,
+                io: collected.io,
+                commandRegistry: registry,
+                session: self
+            )
+            context.cancellation = cancellation
+            context.jobTable = jobs
+            context.positional = positional
+            _ = interpreter.executeNodes(nodes, in: context)
+            env["PWD"] = filesystem.currentDirectory
+            return collected.output()
+        }
+
         guard let script = try? ShellParser.parse(
             line: trimmed,
-            environment: env.values,
+            environment: parseEnvironment,
             home: filesystem.home,
             lastExitCode: lastExitCode,
             commandSubstituter: { [weak self] inner in
-                self?.evaluateSubstitution(inner) ?? ""
+                self?.substitute(inner) ?? ""
             }
         ) else {
             return ""
@@ -233,6 +321,7 @@ public final class ShellSession: Identifiable {
         )
         context.cancellation = cancellation
         context.jobTable = jobs
+        context.positional = positional
         let code = interpreter.execute(script, in: context)
         env["PWD"] = filesystem.currentDirectory
         lastExitCode = context.requestedExit ?? code

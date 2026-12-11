@@ -15,12 +15,17 @@ public struct RemoteRequest: Codable, Hashable, Sendable {
         case key
         /// The SSH agent, when the platform provides one.
         case agent
+        /// Keyboard-interactive (RFC 4256). On a server that uses it for a
+        /// password prompt it behaves like `password`; on one that uses it for
+        /// OTP it carries the one-time code the same way.
+        case keyboardInteractive
 
         public var displayName: String {
             switch self {
             case .password: return "Password"
             case .key: return "Public key"
             case .agent: return "SSH agent"
+            case .keyboardInteractive: return "Keyboard-interactive"
             }
         }
     }
@@ -98,11 +103,13 @@ public struct RemoteRequest: Codable, Hashable, Sendable {
         if auth != .agent, (credentialRef ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw RemoteError.missingCredential(method: auth)
         }
-        if auth == .password,
+        if auth != .agent,
            let ref = credentialRef?.trimmingCharacters(in: .whitespacesAndNewlines),
            !ref.isEmpty,
            !ref.hasPrefix("keychain:") {
-            throw RemoteError.missingCredential(method: .password)
+            // A literal secret in the profile would be copied into backups and
+            // exports, so it is rejected for every method that takes one.
+            throw RemoteError.missingCredential(method: auth)
         }
     }
 
@@ -117,7 +124,7 @@ public struct RemoteRequest: Codable, Hashable, Sendable {
         args.append("-p")
         args.append(String(port))
         args.append(contentsOf: extraOptions.flatMap { ["-o", $0] })
-        if auth == .password {
+        if auth == .password || auth == .keyboardInteractive {
             // Password auth through a bare `ssh` needs a PTY and a human; a
             // transport that shells out must use an askpass helper instead.
             args.append(contentsOf: ["-o", "NumberOfPasswordPrompts=1"])

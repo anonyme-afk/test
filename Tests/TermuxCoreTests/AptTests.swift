@@ -83,4 +83,124 @@ final class AptTests: XCTestCase {
         XCTAssertFalse(AptCommands.isInstallableFileName("../escape.sh"))
         XCTAssertFalse(AptCommands.isInstallableFileName("..\\escape.wasm"))
     }
+
+    // MARK: - Versions
+
+    func testVersionComparisonIsNumericNotLexicographic() {
+        // The reason this exists: string comparison puts 1.10 before 1.9.
+        XCTAssertEqual(AptCommands.compareVersions("1.9", "1.10"), -1)
+        XCTAssertEqual(AptCommands.compareVersions("1.10", "1.9"), 1)
+        XCTAssertEqual(AptCommands.compareVersions("2.0", "2.0"), 0)
+        XCTAssertEqual(AptCommands.compareVersions("2", "2.0.0"), 0)
+        XCTAssertEqual(AptCommands.compareVersions("1.0.1", "1.0"), 1)
+    }
+
+    // MARK: - Installed manifest
+
+    private func makeFilesystemContext() -> (ShellContext, InMemoryFileSystem) {
+        let filesystem = InMemoryFileSystem()
+        let context = ShellContext(
+            filesystem: filesystem,
+            environment: [:],
+            io: ShellIO(),
+            commandRegistry: .standard()
+        )
+        return (context, filesystem)
+    }
+
+    func testInstalledManifestComesFromDiskNotFromTheIndex() throws {
+        let (context, _) = makeFilesystemContext()
+        let manifest = PackageManifest(
+            name: "tool", version: "1.2", files: ["tool.sh": "https://example.org/t.sh"], entry: "tool"
+        )
+        AptCommands.saveInstalledManifest(manifest, context: context)
+        XCTAssertEqual(AptCommands.installedManifest(context, "tool"), manifest)
+        XCTAssertNil(AptCommands.installedManifest(context, "other"))
+
+        // An index that no longer lists the package must not change what the
+        // app believes is installed.
+        let index = [PackageManifest(name: "tool", version: "9.9", files: ["tool.sh": "https://example.org/t.sh"])]
+        try context.filesystem.write(
+            PathResolver.join("/pkg", "index.json"),
+            data: try JSONEncoder().encode(index)
+        )
+        XCTAssertEqual(AptCommands.installedManifest(context, "tool")?.version, "1.2")
+
+        AptCommands.forgetInstalledManifest(context, "tool")
+        XCTAssertNil(AptCommands.installedManifest(context, "tool"))
+    }
+
+    func testManifestWithChecksumsAndDependenciesDecodes() throws {
+        let json = """
+        [{"name":"git","version":"2.0","files":{"git.sh":"https://example.org/git.sh"},
+          "depends":["libcurl"],"checksums":{"git.sh":"abc123"}}]
+        """
+        let manifest = try JSONDecoder().decode([PackageManifest].self, from: Data(json.utf8))[0]
+        XCTAssertEqual(manifest.depends, ["libcurl"])
+        XCTAssertEqual(manifest.checksums, ["git.sh": "abc123"])
+    }
+
+    func testOldIndexWithoutNewFieldsStillDecodes() throws {
+        let json = """
+        [{"name":"old","version":"0.1","files":{"old.sh":"https://example.org/old.sh"}},
+         {"name":"future","version":"3","files":{"f.sh":"https://example.org/f.sh"},"unknownField":true}]
+        """
+        let manifests = try JSONDecoder().decode([PackageManifest].self, from: Data(json.utf8))
+        XCTAssertEqual(manifests.count, 2)
+        XCTAssertEqual(manifests[0].depends, [])
+        XCTAssertEqual(manifests[0].checksums, [:])
+    }
+
+    // MARK: - Backup and rollback without the network
+
+    func testRollbackRestoresTheBackupAndRefusesWithoutOne() throws {
+        let (context, filesystem) = makeFilesystemContext()
+        let package = PathResolver.join("/pkg", "tool")
+        let backup = AptCommands.backupPath(context, "tool")
+        try filesystem.createDirectory(package)
+        try filesystem.write(PathResolver.join(package, "tool.sh"), data: Data("new".utf8))
+        try filesystem.createDirectory(backup)
+        try filesystem.write(PathResolver.join(backup, "tool.sh"), data: Data("old".utf8))
+
+        XCTAssertEqual(AptCommands.rollback(context, ["tool"]), 0)
+        XCTAssertEqual(String(decoding: try filesystem.read(PathResolver.join(package, "tool.sh")), as: UTF8.self), "old")
+        XCTAssertFalse(filesystem.exists(backup))
+
+        // A second rollback has nothing left to restore.
+        XCTAssertEqual(AptCommands.rollback(context, ["tool"]), 1)
+    }
+
+    func testCopyDirectoryRecurses() throws {
+        let (_, filesystem) = makeFilesystemContext()
+        try filesystem.createDirectory("/src/nested")
+        try filesystem.write("/src/a.txt", data: Data("a".utf8))
+        try filesystem.write("/src/nested/b.txt", data: Data("b".utf8))
+        try AptCommands.copyDirectory(from: "/src", to: "/dst", filesystem: filesystem)
+        XCTAssertEqual(String(decoding: try filesystem.read("/dst/a.txt"), as: UTF8.self), "a")
+        XCTAssertEqual(String(decoding: try filesystem.read("/dst/nested/b.txt"), as: UTF8.self), "b")
+    }
+
+    func testSearchAndInfoReadTheCachedIndex() throws {
+        let (context, filesystem) = makeFilesystemContext()
+        let index = [
+            PackageManifest(name: "python", version: "3.12", description: "runtime", files: ["p.wasm": "https://example.org/p.wasm"]),
+            PackageManifest(name: "lua", version: "5.4", description: "small language", files: ["l.wasm": "https://example.org/l.wasm"]),
+        ]
+        try filesystem.createDirectory("/pkg")
+        try filesystem.write("/pkg/index.json", data: try JSONEncoder().encode(index))
+
+        let (_, searchText) = { () -> (Int32, String) in
+            let (io, text) = ShellIO.capturing()
+            context.io = io
+            let status = AptCommands.search(context, ["language"])
+            return (status, text())
+        }()
+        XCTAssertTrue(searchText.contains("lua"), searchText)
+        XCTAssertFalse(searchText.contains("python"), searchText)
+
+        let (io2, infoText) = ShellIO.capturing()
+        context.io = io2
+        XCTAssertEqual(AptCommands.info(context, ["python"]), 0)
+        XCTAssertTrue(infoText().contains("version: 3.12"), infoText())
+    }
 }

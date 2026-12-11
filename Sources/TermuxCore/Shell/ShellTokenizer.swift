@@ -263,6 +263,21 @@ public enum ShellTokenizer {
             return ("$", after + 1)
         }
 
+        // Positional and special parameters: $1…$9, $#, $@, $*, $0, $!.
+        if chars[after].isNumber {
+            var j = after
+            var name = ""
+            while j < chars.count, chars[j].isNumber {
+                name.append(chars[j])
+                j += 1
+            }
+            return (environment[name] ?? "", j)
+        }
+
+        if chars[after] == "#" || chars[after] == "@" || chars[after] == "*" || chars[after] == "!" {
+            return (environment[String(chars[after])] ?? "", after + 1)
+        }
+
         // Arithmetic expansion `$((expr))`.
         if after + 1 < chars.count, chars[after] == "(", chars[after + 1] == "(" {
             var j = after + 2
@@ -449,7 +464,10 @@ public enum ShellTokenizer {
                 return Int(num) ?? 0
             }
             if chars[pos] == "$" { pos += 1 }
-            if pos < chars.count, chars[pos].isLetter || chars[pos] == "_" {
+            // A name may start with a digit: in `$(($1 + 2))` the parameter is
+            // `1`, and reading only letters turned every positional parameter
+            // into 0.
+            if pos < chars.count, chars[pos].isLetter || chars[pos].isNumber || chars[pos] == "_" {
                 var name = ""
                 while pos < chars.count, chars[pos].isLetter || chars[pos].isNumber || chars[pos] == "_" {
                     name.append(chars[pos])

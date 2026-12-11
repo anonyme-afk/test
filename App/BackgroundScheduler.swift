@@ -60,3 +60,8 @@ extension Notification.Name {
     /// Posted when the app should write its sessions to disk.
     static let toishFlushRequested = Notification.Name("app.toish.flushRequested")
 }
+
+extension Notification.Name {
+    /// Posted when a shared JSON profile document should be imported.
+    static let toishImportRequested = Notification.Name("app.toish.importRequested")
+}

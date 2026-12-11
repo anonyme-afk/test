@@ -4,7 +4,8 @@ import Foundation
 public enum ShellControl {
 
     public static var all: [AnyShellCommand] {
-        [exit, aliasCommand, unalias, source, evalCommand, setVar, shCommand, testCommand, bracketCommand, sshCommand]
+        [exit, aliasCommand, unalias, source, evalCommand, setVar, shCommand, testCommand, bracketCommand, sshCommand,
+         breakCommand, continueCommand, returnCommand, shiftCommand, localCommand]
     }
 
     // MARK: exit
@@ -311,5 +312,76 @@ public enum ShellControl {
             let redactor = context.session?.redactor ?? .empty
             return Builtins.Helpers.fail(context, "ssh: \(redactor.redact(String(describing: error)))")
         }
+    }
+
+    // MARK: break / continue / return
+
+    public static let breakCommand = AnyShellCommand(
+        name: "break",
+        summary: "Leave the enclosing loop.",
+        usage: "[levels]"
+    ) { context, args in
+        let levels = max(1, args.first.flatMap(Int.init) ?? 1)
+        context.flow = .breakLoop(levels: levels)
+        return 0
+    }
+
+    public static let continueCommand = AnyShellCommand(
+        name: "continue",
+        summary: "Skip to the next iteration of the enclosing loop.",
+        usage: "[levels]"
+    ) { context, args in
+        let levels = max(1, args.first.flatMap(Int.init) ?? 1)
+        context.flow = .continueLoop(levels: levels)
+        return 0
+    }
+
+    public static let returnCommand = AnyShellCommand(
+        name: "return",
+        summary: "Leave the current function or sourced script.",
+        usage: "[code]"
+    ) { context, args in
+        let code = args.first.flatMap(Int32.init) ?? context.session?.lastExitCode ?? 0
+        context.flow = .return(status: code)
+        return code
+    }
+
+    // MARK: shift
+
+    public static let shiftCommand = AnyShellCommand(
+        name: "shift",
+        summary: "Drop the first positional parameters.",
+        usage: "[n]"
+    ) { context, args in
+        let count = max(1, args.first.flatMap(Int.init) ?? 1)
+        guard count <= context.positional.count else {
+            return Builtins.Helpers.fail(context, "shift: not enough positional parameters")
+        }
+        context.positional.removeFirst(count)
+        return 0
+    }
+
+    // MARK: local
+
+    public static let localCommand = AnyShellCommand(
+        name: "local",
+        summary: "Declare a variable scoped to the current function.",
+        usage: "name[=value]…"
+    ) { context, args in
+        // Without a stack of environments there is no true local scope. What
+        // this does honestly: assign the values, and remember the previous ones
+        // so `runFunction` can restore them when the call returns.
+        for argument in args {
+            let parts = argument.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            let name = String(parts[0])
+            guard !name.isEmpty else { continue }
+            context.functionLocals.append((name, context.env[name]))
+            if parts.count == 2 {
+                context.env[name] = String(parts[1])
+            } else {
+                context.env[name] = ""
+            }
+        }
+        return 0
     }
 }

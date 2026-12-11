@@ -71,6 +71,19 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         LSSupportsOpeningDocumentsInPlace: true
         UIFileSharingEnabled: true
+        # toish:// links: from other apps, Shortcuts, widgets and the user's own
+        # scripts. See DeepLink in App/Intents.swift for the actions.
+        CFBundleURLTypes:
+          - CFBundleURLName: app.toish.client
+            CFBundleURLSchemes:
+              - toish
+        # JSON profile documents shared into the app from Files or another app.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Toish profile
+            LSHandlerRank: Owner
+            LSItemContentTypes:
+              - public.json
+            CFBundleTypeRole: Editor
         UIBackgroundModes:
           - fetch
         BGTaskSchedulerPermittedIdentifiers:

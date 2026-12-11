@@ -19,7 +19,18 @@ struct TermuxIOSApp: App {
             RootView()
                 .environmentObject(model)
                 .preferredColorScheme(model.theme.colorScheme)
-                .task { model.bootstrap() }
+                .task {
+                    model.bootstrap()
+                    AppModel.shared = model
+                }
+                // A toish:// link from another app, Shortcuts or a widget.
+                .onOpenURL { url in
+                    if url.isFileURL {
+                        model.openDocument(at: url)
+                    } else {
+                        model.handle(url: url)
+                    }
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             // Sessions are written to disk on the way out and restored on the

@@ -38,6 +38,7 @@ extension ProfileLauncher {
             case .password: auth = .password
             case .publicKey: auth = .key
             case .agent: auth = .agent
+            case .keyboardInteractive: auth = .keyboardInteractive
             }
         }
         let commandLine: String

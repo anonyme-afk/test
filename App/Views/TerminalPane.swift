@@ -51,9 +51,23 @@ struct TerminalPane: View {
 private struct TerminalSessionView: View {
     @EnvironmentObject private var model: AppModel
     @StateObject private var controller: TerminalController
+    /// Set when the session is an interactive SSH one. The terminal then
+    /// talks to the remote PTY instead of the in-process shell, which is what
+    /// makes `vim` or `tmux` work: the remote side owns the line discipline.
+    @StateObject private var ssh = SSHTerminalBridge()
 
     init(session: ShellSession) {
         _controller = StateObject(wrappedValue: TerminalController(session: session))
+    }
+
+    /// True when this session was launched from a remote profile with an
+    /// interactive command (an empty command means "a shell").
+    private var isInteractiveRemote: Bool {
+        guard let profile = controller.session.remoteProfile,
+              profile.backend == .remote,
+              let connection = profile.connection else { return false }
+        let command = profile.command.isEmpty ? (connection.remoteCommand ?? "") : profile.command
+        return command.isEmpty
     }
 
     var body: some View {
@@ -64,7 +78,11 @@ private struct TerminalSessionView: View {
                 input: controller.input,
                 prompt: controller.promptText,
                 fontSize: model.fontSize,
-                theme: model.theme
+                theme: model.theme,
+                remoteInputByteSink: isInteractiveRemote ? { bytes in ssh.write(bytes) } : nil,
+                remoteOutputSource: isInteractiveRemote ? { consume in
+                    ssh.onOutput = consume
+                } : nil
             )
             .overlay(alignment: .topTrailing) { runningBadge }
 
@@ -85,7 +103,25 @@ private struct TerminalSessionView: View {
                 // MainActor hop keeps that true if the queue ever changes.
                 Task { @MainActor in model.persist(session) }
             }
+            startInteractiveRemoteIfNeeded()
         }
+        .onDisappear { ssh.close() }
+    }
+
+    /// Opens the PTY session once the view exists, so the user sees the
+    /// connection happen in the terminal rather than on a blank screen.
+    private func startInteractiveRemoteIfNeeded() {
+        guard isInteractiveRemote, let profile = controller.session.remoteProfile,
+              let request = try? ProfileLauncher.remoteRequest(for: profile) else { return }
+        ssh.onNotice = { [weak controller] text in
+            controller?.receiveRemoteOutput(ArraySlice(Array(text.utf8)))
+        }
+        ssh.open(
+            request: request,
+            credential: controller.session.remoteCredential,
+            columns: controller.screen.columns,
+            rows: controller.screen.rows
+        )
     }
 
     /// Shown only while something is running, so the user knows why a command

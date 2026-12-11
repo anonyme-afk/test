@@ -202,6 +202,17 @@ public struct ConnectionSettings: Codable, Hashable, Sendable {
         case password
         case publicKey
         case agent
+        /// RFC 4256. Some servers (and most 2FA setups) only offer this.
+        case keyboardInteractive
+
+        public var displayName: String {
+            switch self {
+            case .password: return "Password"
+            case .publicKey: return "Public key"
+            case .agent: return "SSH agent"
+            case .keyboardInteractive: return "Keyboard-interactive"
+            }
+        }
     }
 
     public var host: String

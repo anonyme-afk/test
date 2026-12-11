@@ -4,11 +4,16 @@ import PackageDescription
 var packageDependencies: [Package.Dependency] = [
     .package(url: "https://github.com/apple/swift-nio-ssh.git", .upToNextMinor(from: "0.12.0")),
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.81.0"),
+    // Ed25519 and ECDSA key material for SSH public-key authentication.
+    // Already in the graph through swift-nio-ssh; declaring it directly is
+    // what lets TermuxCore import it.
+    .package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0"),
 ]
 var coreDependencies: [Target.Dependency] = [
     .product(name: "NIOSSH", package: "swift-nio-ssh"),
     .product(name: "NIOCore", package: "swift-nio"),
     .product(name: "NIOPosix", package: "swift-nio"),
+    .product(name: "Crypto", package: "swift-crypto"),
 ]
 
 #if !os(Windows)

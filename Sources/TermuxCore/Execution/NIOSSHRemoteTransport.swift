@@ -50,10 +50,6 @@ public struct NIOSSHRemoteTransport: RemoteTransport {
         guard let pinned = request.hostKey, !pinned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw Failure.missingPinnedHostKey
         }
-        guard request.auth == .password else {
-            throw Failure.unsupportedAuthentication(request.auth)
-        }
-        guard let credential, !credential.isEmpty else { throw Failure.missingPassword }
         let expectedKey: NIOSSHPublicKey
         do {
             expectedKey = try NIOSSHPublicKey(openSSHPublicKey: pinned)
@@ -61,7 +57,9 @@ public struct NIOSSHRemoteTransport: RemoteTransport {
             throw Failure.invalidPinnedHostKey
         }
 
-        let auth = PasswordAuthentication(username: request.user, password: credential)
+        // The same authentication as the interactive session: password, key,
+        // or a refusal that names the method.
+        let auth = try SSHAuthentication.make(for: request, credential: credential)
         let hostKey = PinnedHostKey(expected: expectedKey)
         let bootstrap = ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .connectTimeout(.seconds(20))
@@ -106,40 +104,6 @@ public struct NIOSSHRemoteTransport: RemoteTransport {
             try? await tcp.close().get()
             throw error
         }
-    }
-}
-
-private struct PasswordAuthentication: NIOSSHClientUserAuthenticationDelegate {
-    let username: String
-    let password: String
-
-    func nextAuthenticationType(
-        availableMethods: NIOSSHAvailableUserAuthenticationMethods,
-        nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>
-    ) {
-        guard availableMethods.contains(.password) else {
-            nextChallengePromise.fail(NIOSSHRemoteTransport.Failure.passwordAuthenticationUnavailable)
-            return
-        }
-        nextChallengePromise.succeed(
-            NIOSSHUserAuthenticationOffer(
-                username: username,
-                serviceName: "",
-                offer: .password(.init(password: password))
-            )
-        )
-    }
-}
-
-private struct PinnedHostKey: NIOSSHClientServerAuthenticationDelegate {
-    let expected: NIOSSHPublicKey
-
-    func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
-        guard hostKey == expected else {
-            validationCompletePromise.fail(NIOSSHRemoteTransport.Failure.invalidPinnedHostKey)
-            return
-        }
-        validationCompletePromise.succeed(())
     }
 }
 

@@ -62,16 +62,22 @@ The engine is real, not a mock, and it is tested:
 
 - A POSIX-like shell: `|`, `>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `&>`, `&&`,
   `||`, `;`, `&`, `#` comments, inline `VAR=val` assignments, `$VAR`, `${VAR}`,
-  `$?`, `$((expr))` arithmetic, `$(cmd)` and `` `cmd` `` substitution, `~`,
+  `$?`, `$1`/`$#`/`$@`, `$((expr))` arithmetic, `$(cmd)` and `` `cmd` `` substitution, `~`,
   single/double quotes, aliases (including `cmd`/`bash` compatibility aliases:
   `dir`, `ll`, `la`, `copy`, `del`, `md`, `move`, `ren`, `cls`, `where`,
   `printenv`, `curl`, `bash`).
-- **66 commands**, grouped:
+- Control flow: `if`/`elif`/`else`, `for … in`, `while`, `until`, `case … esac`,
+  functions (`name() { … }` and `function name { … }`), `break`/`continue`
+  with levels, `return`, `local`, `shift`, and `{ … }` / `( … )` groups.
+  Each command is expanded when it runs, not when the line is read, so
+  `y=1; echo $y` prints `1` and a loop body sees the previous iteration.
+- **72 commands**, grouped:
   - files: `ls cat cp mv rm mkdir touch stat find du tree pwd cd sha256sum`
   - text: `echo printf wc head tail grep sed sort uniq cut tr rev tee nl base64 diff xargs json`
   - system: `uname whoami date env export unset history clear help type which
     sleep true false seq yes`
-  - control: `sh test [ alias unalias source eval exit set jobs fg bg wait ssh`
+  - control: `sh test [ alias unalias source eval exit set jobs fg bg wait ssh
+    break continue return shift local`
   - package: `apt`
   - network: `http ping ipconfig`
 - A sandboxed filesystem that refuses to leave its root.
@@ -97,11 +103,15 @@ The engine is real, not a mock, and it is tested:
   manifests over HTTPS whose files are shell scripts or WebAssembly modules only; unsafe paths and unsupported file types are rejected before installation. Downloaded executables
   are forbidden on iOS (App Store 2.5.2), so this is by design, not a
   limitation to be fixed. The index is user-set: `apt set-index <https-url>`.
+  It resolves `depends`, verifies SHA-256 checksums when the manifest lists
+  them, refuses to "upgrade" to an older version, and keeps the previous
+  install for `apt rollback`. There is no signature scheme: checksums tie a
+  file to the index, not to a publisher, so the index URL is the trust anchor.
 - **No unlimited background execution.** iOS suspends the app within seconds of
   leaving the foreground. Sessions are *snapshotted and restored*, not run as
   daemons. A timeout that outlives the app is a remote profile's job.
 - **WASI modules run in-process with WasmKit** on Apple platforms. `wasm <module.wasm> [args…]` runs a module stored in the app filesystem; it is interpreted, not a downloaded native executable. The `external` backend remains unavailable. Windows builds omit WasmKit because its dependency graph does not compile with the Windows Swift toolchain.
-- **SSH command execution is implemented with swift-nio-ssh** and validates a pinned server host key before authenticating. Password credentials are stored by Keychain reference. Current limitations: only password authentication and one-shot exec requests are supported; public-key/agent auth and interactive SSH PTY sessions (needed for remote vim/tmux) are not implemented.
+- **SSH is implemented with swift-nio-ssh** and validates a pinned server host key before authenticating. Password and public-key credentials (Ed25519, ECDSA P-256/P-384/P-521) are stored by Keychain reference, and `SSHSession` keeps a channel open with an allocated **PTY**, so interactive programs on a remote host (`vim`, `htop`, `tmux`) work. `RemoteTransport` still covers one-shot exec requests. Limitations: agent and keyboard-interactive auth are not supported (swift-nio-ssh implements public-key, password and host-based only), the private key must be unencrypted OpenSSH format, and SFTP/port forwarding are not implemented. The SSH stack has no CSPRNG on Windows, so its tests run on macOS and Linux only.
 
 - A single long command cannot be interrupted mid-way: the interpreter is
   synchronous and checks a cooperative flag between pipeline stages. The UI says
@@ -121,11 +131,12 @@ The engine is real, not a mock, and it is tested:
        │                │                              │  validates + env │
        │ Tokenizer      │                              └────────┬─────────┘
        │ Parser         │                                       │
-       │ Interpreter    │◄───────────── backends ───────────────┘
-       │ Session        │      ┌──────────┬──────────┬─────────────┐
-       │ FileSystem     │      │ builtin  │  wasm    │  remote     │
-       │ 57 commands    │      │ in-proc  │ WasmKit  │  SSH        │
-       └───────┬────────┘      └──────────┴──────────┴─────────────┘
+       │ Control flow   │◄───────────── backends ───────────────┘
+       │ Interpreter    │      ┌──────────┬──────────┬─────────────┐
+       │ Session        │      │ builtin  │  wasm    │  remote     │
+       │ FileSystem     │      │ in-proc  │ WasmKit  │ SSH exec/PTY│
+       │ 72 commands    │      └──────────┴──────────┴─────────────┘
+       └───────┬────────┘
                │
        ┌───────▼────────┐
        │  SessionStore  │  atomic JSON: profiles.json, sessions/<uuid>.json
@@ -151,13 +162,16 @@ Five rules shaped it:
 ```
 Package.swift                 SwiftPM: TermuxCore (library) + termux-shell (CLI)
 Sources/TermuxCore/           portable core, no UIKit
-  Model/                      Profile, ProfileValidator, SampleProfiles
-  Shell/                      tokenizer, parser, interpreter, filesystem, session
+  Model/                      Profile, ProfileValidator, SampleProfiles, DeepLink
+  Shell/                      tokenizer, parser, control flow, interpreter,
+                              filesystem, session, job control
   Screen/                     TerminalScreen, the VT state machine
-  Commands/                   the 62 builtins (plus 4 job-control commands in Shell/)
-  Execution/                  BackendCapability, ProfileLauncher, RemoteTransport, RemoteLauncher
+  Commands/                   the 72 builtins (plus job control in Shell/)
+  Execution/                  BackendCapability, ProfileLauncher, RemoteTransport,
+                              RemoteLauncher, SSHAuthentication, SSHSession,
+                              SSHKeyLoader
 Sources/TermuxShellCLI/       headless driver for tests and CI
-Tests/TermuxCoreTests/        200 unit and end-to-end tests
+Tests/TermuxCoreTests/        250 unit and end-to-end tests
 App/                          SwiftUI app (iOS target, built in Xcode)
   Views/                      Home, Terminal, Profiles, Editor, Files, Sessions
 Docs/ARCHITECTURE.md          research, feasibility, roadmap
@@ -177,7 +191,10 @@ swift run termux-shell -c "printf 'b\na\n' > f | cat f | sort"
 ```
 
 Measured on the development host (Windows 11, Swift 6.4.3, MSVC 14.44):
-**200 tests, 0 failures**, 56 Swift files, 11,514 lines.
+**250 tests, 0 failures**, 73 Swift files, 15,959 lines. Six SSH tests are
+skipped on Windows: swift-nio-ssh's CSPRNG only supports Darwin, Linux and
+Android, so the SSH stack traps at startup there. They run in CI on macOS and
+Linux.
 
 On Windows, Swift needs the MSVC environment and `SDKROOT` set, which is what
 `scripts/build-windows.cmd` does; without them `swift build` fails at manifest
@@ -221,10 +238,13 @@ built it must say so.
 
 **Executed and observed:**
 
-- 200 unit and end-to-end tests, 0 failures (159 core/shell/profile/screen tests + 26 remote-backend tests + 15 shell-enhancement tests).
+- 250 unit and end-to-end tests on Windows, 0 failures, with 6 SSH tests
+  skipped: swift-nio-ssh has no CSPRNG for Windows, so the SSH stack cannot
+  start there. The suite covers the core, shell, profiles, screen, remote
+  backend, shell enhancements, control flow, deep links, `apt` and SSH keys.
 - A scripted journey through the real CLI covering navigation, file operations,
   pipelines, redirections, environment, aliases, history and `exit`.
-- A structure checker over all 56 Swift files: no `fork`, no `posix_spawn`, no
+- A structure checker over all 73 Swift files: no `fork`, no `posix_spawn`, no
   literal credential, every skill file well formed.
 
 **Not executed, for lack of a Mac:**
@@ -242,6 +262,26 @@ built it must say so.
 found (`cut` delimiter, `tr` ranges, `exit` propagation, `unalias` no-op, and
 `source` aborting and dropping its output) and how each was fixed and pinned by a
 test.
+
+## Deep links, Shortcuts and shared documents
+
+The app is reachable from outside itself, which is the iOS equivalent of a
+plugin system:
+
+```
+toish://run?cmd=ls%20-la          run a command in a new session
+toish://profile?id=<uuid>         launch a profile by id
+toish://profile?name=Claude       …or by name
+toish://import?url=https://…      import a profile document
+toish://file?path=~/notes.md      open a file
+toish://terminal                 just show the terminal
+```
+
+Two App Intents ("Run a command in Toish", "Launch a Toish profile") make the
+same actions available to Siri and the Shortcuts app, and a JSON profile
+document shared from Files or another app opens the app and imports it. The
+parsing lives in `DeepLink`, in the portable core, so it is tested on every
+platform; the app only routes the URL to the model.
 
 ## Profiles
 
@@ -302,12 +342,12 @@ no Termux source is included, so no Termux copyright notice is reproduced.
 | Phase | Deliverable | State |
 | --- | --- | --- |
 | 1 | Research, licence audit, architecture | done |
-| 2 | Portable core: tokenizer, parser, interpreter, VFS, 66 commands | done, tested |
+| 2 | Portable core: tokenizer, parser, control flow, interpreter, VFS, 72 commands | done, tested |
 | 3 | Profile system: model, validation, import/export, launcher | done, tested |
 | 4 | SwiftUI app: five tabs, terminal, file manager, editor | written, never built |
-| 5 | SwiftTerm rendering and keyboard input | implemented; shell remains line-oriented without a PTY |
+| 5 | SwiftTerm rendering and keyboard input | implemented; the local shell stays line-oriented (no PTY exists on iOS), an SSH session gets a real remote PTY |
 | 6 | WasmKit WASI backend | implemented for Apple platforms; needs Xcode/device verification |
-| 7 | SSH via swift-nio-ssh | password + pinned host key + exec implemented; key auth and PTY remain |
+| 7 | SSH via swift-nio-ssh | password + public key + pinned host key; exec and interactive PTY sessions implemented. Agent auth, SFTP and port forwarding remain |
 | 8 | Device testing and App Store compatibility pass | needs hardware |
 
 ## Contributing

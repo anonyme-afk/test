@@ -22,6 +22,20 @@ public final class ShellEnvironment {
         get { values[key] }
         set { values[key] = newValue }
     }
+
+    /// `$1`, `$2`, … `$#`, `$@`, `$*` expansions shared by the tokenizer and
+    /// the control-flow executor.
+    public static func positionalEnvironment(_ positional: [String]) -> [String: String] {
+        var env: [String: String] = [
+            "#": String(positional.count),
+            "@": positional.joined(separator: " "),
+            "*": positional.joined(separator: " "),
+        ]
+        for (index, value) in positional.enumerated() {
+            env[String(index + 1)] = value
+        }
+        return env
+    }
 }
 
 /// Where a command writes its output and reads its input.
@@ -107,6 +121,14 @@ public final class ShellContext {
     /// Cooperative job table for `&`, `jobs`, `fg`, `bg`, `wait`.
     /// Nil in plain interpreter use, where backgrounding is not tracked.
     public weak var jobTable: JobTable?
+    /// Set by `break`, `continue` or `return`. The enclosing loop or function
+    /// consumes it; anything else passes it further up.
+    public var flow: ShellFlowSignal?
+    /// `$1`, `$2`, … of the running script, sourced file or function call.
+    public var positional: [String] = []
+    /// Variables declared with `local`, with their previous values, restored
+    /// when the enclosing function returns.
+    public var functionLocals: [(name: String, previous: String?)] = []
 
     /// True when the user asked the running command to stop.
     public var isCancelled: Bool { cancellation?.isCancelled ?? false }
@@ -175,8 +197,20 @@ public struct AnyShellCommand {
 public final class CommandRegistry {
     private var commands: [String: AnyShellCommand] = [:]
     public private(set) var aliases: [String: String] = [:]
+    /// Functions defined with `name() { … }`, by name. The body is kept as
+    /// parsed nodes; the simple commands inside it are still raw text, so they
+    /// expand again with the arguments of each call.
+    public private(set) var functions: [String: [ShellNode]] = [:]
 
     public init() {}
+
+    public func defineFunction(_ name: String, body: [ShellNode]) {
+        functions[name] = body
+    }
+
+    public func functionBody(named name: String) -> [ShellNode]? {
+        functions[name]
+    }
 
     public func register(_ command: AnyShellCommand) {
         commands[command.name] = command
@@ -443,6 +477,17 @@ public struct ShellInterpreter {
         }
 
         guard let resolved = context.commandRegistry.command(named: name) else {
+            // A function defined with `name() { … }` is not a registered
+            // command: its body is raw text that runs with $1… bound to the
+            // call's arguments.
+            if let body = context.commandRegistry.functionBody(named: name) {
+                context.io = io
+                let status = runFunction(named: name, body: body, arguments: arguments, in: context)
+                context.io = originalIO
+                finishRedirect?()
+                finishErrorRedirect?()
+                return status
+            }
             io.stderr("\(name): command not found\n")
             finishRedirect?()
             finishErrorRedirect?()
@@ -491,5 +536,36 @@ public struct ShellInterpreter {
     private static func isValidIdentifier(_ name: String) -> Bool {
         guard let first = name.first, first.isLetter || first == "_" else { return false }
         return name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
+    }
+
+    /// Runs a user function with its own positional parameters.
+    ///
+    /// `$1…` are saved and restored around the call, so a function called from
+    /// a script does not clobber the script's arguments, and `return N` inside
+    /// the body only leaves the function.
+    private func runFunction(named name: String, body: [ShellNode], arguments: [String], in context: ShellContext) -> Int32 {
+        let savedPositional = context.positional
+        let savedFlow = context.flow
+        let savedLocals = context.functionLocals
+        context.positional = arguments
+        context.flow = nil
+        context.functionLocals = []
+        defer {
+            // Restore `local` variables in reverse order, so two declarations
+            // of the same name unwind to the value the caller had.
+            for entry in context.functionLocals.reversed() {
+                context.env[entry.name] = entry.previous
+            }
+            context.functionLocals = savedLocals
+            context.positional = savedPositional
+            context.flow = savedFlow
+        }
+
+        let status = executeNodes(body, in: context)
+        if case .return(let code)? = context.flow {
+            context.flow = nil
+            return code
+        }
+        return status
     }
 }

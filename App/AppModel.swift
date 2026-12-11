@@ -52,6 +52,14 @@ final class AppModel: ObservableObject {
 
     private var flushObserver: NSObjectProtocol?
 
+    /// The instance the App Intents use.
+    ///
+    /// An intent can be run by Siri without a window, so there is no SwiftUI
+    /// environment to reach the running model through. `TermuxIOSApp` sets
+    /// this on its model; an intent that finds it nil says so instead of
+    /// silently doing nothing.
+    @MainActor static var shared: AppModel?
+
     deinit {
         if let flushObserver {
             NotificationCenter.default.removeObserver(flushObserver)
@@ -169,6 +177,66 @@ final class AppModel: ObservableObject {
 
     var selectedSession: ShellSession? { session(with: selectedSessionID) }
 
+    // MARK: - Intents and deep links
+
+    /// Runs `command` in a new session, for the Siri intent.
+    func runFromIntent(_ command: String) {
+        let session = ShellSession(title: "Siri", filesystem: filesystem)
+        sessions.insert(session, at: 0)
+        selectedSessionID = session.id
+        session.run(command)
+        persist(session)
+    }
+
+    /// Launches the profile whose name matches, case-insensitively.
+    func launchProfileFromIntent(named name: String) {
+        if let profile = profiles.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+            _ = launch(profile)
+        } else {
+            errorMessage = "No profile named '\(name)'."
+        }
+    }
+
+    /// Handles a `toish://` URL. Returns false when it could not be parsed.
+    @discardableResult
+    func handle(url: URL) -> Bool {
+        do {
+            switch try DeepLink.parse(url) {
+            case .run(let command):
+                runFromIntent(command)
+            case .profile(let id, let name):
+                let profile = id.flatMap { wanted in profiles.first { $0.id == wanted } }
+                    ?? name.flatMap { wanted in profiles.first { $0.name.caseInsensitiveCompare(wanted) == .orderedSame } }
+                if let profile {
+                    _ = launch(profile)
+                } else {
+                    errorMessage = "No matching profile."
+                }
+            case .importProfiles(let remote):
+                // A shared document arrives as a local file URL; an https one
+                // is fetched by the import itself.
+                importProfiles(from: remote)
+            case .openFile(let path):
+                // The Files tab owns navigation; the path is only validated here.
+                let resolved = PathResolver.absolute(path, cwd: filesystem.home, home: filesystem.home)
+                if filesystem.exists(resolved) {
+                    openFileRequest = resolved
+                } else {
+                    errorMessage = "No such file: \(path)"
+                }
+            case .terminal:
+                break
+            }
+            return true
+        } catch {
+            errorMessage = "\(error)"
+            return false
+        }
+    }
+
+    /// Set by a `toish://file` link, read by the Files tab.
+    @Published var openFileRequest: String?
+
     // MARK: - Profiles
 
     func save(_ profile: Profile) {
@@ -200,7 +268,12 @@ final class AppModel: ObservableObject {
 
     func importProfiles(from url: URL) {
         do {
-            let data = try Data(contentsOf: url)
+            let data: Data
+            if url.isFileURL {
+                data = try Data(contentsOf: url)
+            } else {
+                data = try Network.HTTPClient().get(url.absoluteString).data
+            }
             let imported = try store.importProfiles(from: data)
             for profile in imported {
                 var fresh = profile
@@ -228,5 +301,29 @@ final class AppModel: ObservableObject {
             errorMessage = "Export failed: \(error.localizedDescription)"
             return nil
         }
+    }
+
+    // MARK: - Shared documents
+
+    /// A document opened from Files, received through the doc types the app
+    /// declares. It is imported once, then forgotten so a relaunch does not
+    /// import it again.
+    @Published var pendingDocumentURL: URL?
+
+    /// Called when the app is opened with a document (share sheet, Files, drag
+    /// and drop). Only JSON is accepted, and only as profiles.
+    func openDocument(at url: URL) {
+        pendingDocumentURL = url
+        importPendingDocument()
+    }
+
+    func importPendingDocument() {
+        guard let url = pendingDocumentURL else { return }
+        pendingDocumentURL = nil
+        guard url.pathExtension.lowercased() == "json" else {
+            errorMessage = "Only JSON profile documents can be imported."
+            return
+        }
+        importProfiles(from: url)
     }
 }

@@ -2,7 +2,7 @@
 
 Date: 2026-12-10.
 Scope: functional and UX testing of the Toish core and the iOS app sources.
-Verdict: **the portable core builds and its 200 tests pass on Windows; new iOS integrations parse but the app has not been built with Xcode or run on a device/simulator because this host has no Xcode.**
+Verdict: **the portable core builds and its 250 tests pass on Windows (6 SSH tests skipped, because swift-nio-ssh has no CSPRNG there); the iOS integrations parse but the app has not been built with Xcode or run on a device/simulator because this host has no Xcode.**
 
 ---
 
@@ -166,7 +166,7 @@ All five are covered by regression tests so they cannot come back silently.
 | --- | --- |
 | Test functions | 200 (159 core + 26 remote-backend + 15 shell-enhancement tests) |
 | Result | **200 passed, 0 failed** |
-| Files under test | 56 Swift files (core, CLI, app, tests), 11,514 lines |
+| Files under test | 73 Swift files (core, CLI, app, tests), 15,959 lines |
 | Commands implemented | 66 (62 in `Commands/` + 4 job-control commands in `Shell/JobControl.swift`) |
 | Structure checker | 56 files checked, 0 problems |
 

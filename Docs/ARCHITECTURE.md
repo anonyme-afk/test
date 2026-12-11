@@ -1,6 +1,6 @@
 # Architecture and feasibility analysis
 
-Status: core, password SSH exec, SwiftTerm rendering/input, and Apple-platform WASI integration implemented; iOS build and device validation still require a Mac.
+Status: core with control flow, SSH exec plus interactive PTY sessions with password and public-key auth, SwiftTerm rendering/input, deep links and App Intents, and Apple-platform WASI integration implemented; iOS build and device validation still require a Mac.
 Date: 2026-12-10.
 
 This document answers the seven questions the brief asked for, with the
@@ -169,7 +169,7 @@ real process tree exists and `tmux`/`screen` can hold the session.
 | Phase | Deliverable | State |
 | --- | --- | --- |
 | 1 | Research, licence audit, architecture | Done |
-| 2 | Portable core: tokenizer, parser, interpreter, VFS, 57 commands | **Done, tested** |
+| 2 | Portable core: tokenizer, parser, control flow, interpreter, VFS, 72 commands | **Done, tested** |
 | 3 | Profile system: model, validation, import/export, launcher | **Done, tested** |
 | 4 | SwiftUI app: 6 sections, terminal, file manager, editor | **Done, not yet compiled on a Mac** |
 | 5 | SwiftTerm terminal rendering and keyboard input | Implemented; shell is still line-oriented without a PTY |

@@ -1,0 +1,284 @@
+import Foundation
+import Crypto
+import NIOCore
+import NIOPosix
+import NIOSSH
+
+/// An SSH connection that keeps a channel open with a pseudo-terminal.
+///
+/// This is the difference between "run a command and read its output" and a
+/// real remote shell: with a PTY allocated, `vim`, `htop`, `tmux` and anything
+/// else that redraws the screen works, because the server line-disciplines the
+/// stream and sends escape sequences this app's terminal already renders.
+///
+/// The transport is deliberately small: one channel, raw bytes in both
+/// directions, and a window-change request for when the terminal resizes.
+public final class SSHSession: @unchecked Sendable {
+
+    public enum Failure: Error, CustomStringConvertible {
+        case missingHostKey
+        case invalidHostKey
+        case unsupportedAuth(RemoteRequest.AuthMethod)
+        case missingCredential
+        case invalidPrivateKey(String)
+        case ptyRefused
+        case shellRefused
+        case closed
+
+        public var description: String {
+            switch self {
+            case .missingHostKey:
+                return "SSH refused the connection because this profile has no pinned host public key."
+            case .invalidHostKey:
+                return "The pinned SSH host key is not a valid OpenSSH public key."
+            case .unsupportedAuth(let method):
+                return "\(method.displayName) authentication is not supported by this transport."
+            case .missingCredential:
+                return "The SSH credential is missing from the Keychain."
+            case .invalidPrivateKey(let detail):
+                return "The SSH private key could not be used: \(detail)"
+            case .ptyRefused:
+                return "The server refused to allocate a pseudo-terminal, so an interactive session is not possible."
+            case .shellRefused:
+                return "The server refused to start a shell."
+            case .closed:
+                return "The SSH session is closed."
+            }
+        }
+    }
+
+    /// Bytes from the server, already decoded: the terminal view feeds them to
+    /// its VT parser exactly as it does for a local command.
+    public var onOutput: ((ArraySlice<UInt8>) -> Void)?
+    /// Called once when the channel closes, with the exit status if the server
+    /// reported one.
+    public var onClose: ((Int32?) -> Void)?
+
+    private let group: MultiThreadedEventLoopGroup
+    private var tcpChannel: Channel?
+    private var sessionChannel: Channel?
+    private let lock = NSLock()
+    private var closed = false
+    private var exitStatus: Int32?
+
+    private init(group: MultiThreadedEventLoopGroup) {
+        self.group = group
+    }
+
+    /// Connects, authenticates, allocates a PTY and starts a shell.
+    ///
+    /// `credential` is the secret behind the request's `keychain:` reference:
+    /// a password, a keyboard-interactive answer, or an OpenSSH private key.
+    public static func open(
+        _ request: RemoteRequest,
+        credential: String?,
+        terminalType: String = "xterm-256color",
+        columns: Int = 80,
+        rows: Int = 24,
+        onOutput: @escaping (ArraySlice<UInt8>) -> Void,
+        onClose: @escaping (Int32?) -> Void
+    ) async throws -> SSHSession {
+        try request.validate()
+        guard let pinned = request.hostKey, !pinned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw Failure.missingHostKey
+        }
+        let expectedKey: NIOSSHPublicKey
+        do {
+            expectedKey = try NIOSSHPublicKey(openSSHPublicKey: pinned)
+        } catch {
+            throw Failure.invalidHostKey
+        }
+
+        let auth = try SSHAuthentication.make(for: request, credential: credential)
+
+        let group = MultiThreadedEventLoopGroup.singleton
+        let session = SSHSession(group: group)
+        session.onOutput = onOutput
+        session.onClose = onClose
+
+        let bootstrap = ClientBootstrap(group: group)
+            .connectTimeout(.seconds(20))
+            .channelInitializer { channel in
+                let handler = NIOSSHHandler(
+                    role: .client(.init(userAuthDelegate: auth, serverAuthDelegate: PinnedHostKey(expected: expectedKey))),
+                    allocator: channel.allocator,
+                    inboundChildChannelInitializer: nil
+                )
+                return channel.pipeline.addHandler(handler)
+            }
+
+        let tcp = try await bootstrap.connect(host: request.host, port: request.port).get()
+        session.tcpChannel = tcp
+        do {
+            let ssh = try await tcp.pipeline.handler(type: NIOSSHHandler.self).get()
+
+            let channelPromise = tcp.eventLoop.makePromise(of: Channel.self)
+            let outputHandler = SessionOutputHandler(
+                onOutput: { bytes in session.onOutput?(bytes) },
+                onExit: { status in
+                    session.lock.withLock { session.exitStatus = status }
+                },
+                onClosed: {
+                    let (alreadyClosed, status) = session.lock.withLock {
+                        let previous = session.closed
+                        session.closed = true
+                        return (previous, session.exitStatus)
+                    }
+                    if !alreadyClosed { session.onClose?(status) }
+                }
+            )
+            ssh.createChannel(channelPromise) { channel, type in
+                guard type == .session else {
+                    return channel.eventLoop.makeFailedFuture(Failure.closed)
+                }
+                return channel.pipeline.addHandler(outputHandler)
+            }
+            let channel = try await channelPromise.futureResult.get()
+            session.sessionChannel = channel
+
+            // PTY first, then the shell: the order matters to every server.
+            let ptyPromise = channel.eventLoop.makePromise(of: Void.self)
+            channel.triggerUserOutboundEvent(
+                SSHChannelRequestEvent.PseudoTerminalRequest(
+                    wantReply: true,
+                    term: terminalType,
+                    terminalCharacterWidth: columns,
+                    terminalRowHeight: rows,
+                    terminalPixelWidth: 0,
+                    terminalPixelHeight: 0,
+                    // ECHO and ICANON off: the app echoes locally, and the
+                    // remote program needs every keystroke as it arrives.
+                    terminalModes: SSHTerminalModes([
+                        .ECHO: .init(rawValue: 0),
+                        .ICANON: .init(rawValue: 0),
+                    ])
+                ),
+                promise: ptyPromise
+            )
+            do {
+                try await ptyPromise.futureResult.get()
+            } catch {
+                throw Failure.ptyRefused
+            }
+
+            let shellPromise = channel.eventLoop.makePromise(of: Void.self)
+            channel.triggerUserOutboundEvent(
+                SSHChannelRequestEvent.ShellRequest(wantReply: true),
+                promise: shellPromise
+            )
+            do {
+                try await shellPromise.futureResult.get()
+            } catch {
+                throw Failure.shellRefused
+            }
+            return session
+        } catch {
+            try? await tcp.close().get()
+            throw error
+        }
+    }
+
+    /// Sends keystrokes (or anything else the user typed) to the remote shell.
+    public func write(_ bytes: ArraySlice<UInt8>) {
+        guard let channel = sessionChannel, channel.isActive else { return }
+        var buffer = channel.allocator.buffer(capacity: bytes.count)
+        buffer.writeBytes(bytes)
+        channel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(buffer)), promise: nil)
+    }
+
+    /// Tells the server the terminal changed size, so `vim` and `tmux` redraw
+    /// correctly after a rotation.
+    public func resize(columns: Int, rows: Int) {
+        guard let channel = sessionChannel, channel.isActive else { return }
+        channel.triggerUserOutboundEvent(
+            SSHChannelRequestEvent.WindowChangeRequest(
+                terminalCharacterWidth: columns,
+                terminalRowHeight: rows,
+                terminalPixelWidth: 0,
+                terminalPixelHeight: 0
+            ),
+            promise: nil
+        )
+    }
+
+    /// Sends `exit`, then closes the channel.
+    public func close() async {
+        lock.withLock { closed = true }
+        if let channel = sessionChannel {
+            try? await channel.close().get()
+        }
+        if let tcp = tcpChannel {
+            try? await tcp.close().get()
+        }
+    }
+}
+
+/// The host key check shared by every SSH entry point: the server must present
+/// exactly the key the profile pinned, or the connection is refused.
+struct PinnedHostKey: NIOSSHClientServerAuthenticationDelegate {
+    let expected: NIOSSHPublicKey
+
+    func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
+        guard hostKey == expected else {
+            validationCompletePromise.fail(SSHSession.Failure.invalidHostKey)
+            return
+        }
+        validationCompletePromise.succeed(())
+    }
+}
+
+// MARK: - Channel output
+
+/// Collects the server's bytes and reports the exit status.
+///
+/// Nothing is buffered beyond one read: a terminal session can run for hours,
+/// so every chunk goes straight to the view.
+private final class SessionOutputHandler: ChannelInboundHandler {
+    typealias InboundIn = SSHChannelData
+
+    private let onOutput: (ArraySlice<UInt8>) -> Void
+    private let onExit: (Int32?) -> Void
+    private let onClosed: () -> Void
+    private var reportedExit = false
+
+    init(
+        onOutput: @escaping (ArraySlice<UInt8>) -> Void,
+        onExit: @escaping (Int32?) -> Void,
+        onClosed: @escaping () -> Void
+    ) {
+        self.onOutput = onOutput
+        self.onExit = onExit
+        self.onClosed = onClosed
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        let packet = unwrapInboundIn(data)
+        guard case .byteBuffer(let buffer) = packet.data else { return }
+        // stderr is merged into the same stream: in a PTY session the server
+        // usually sends everything on the channel stream anyway, and a terminal
+        // shows both the same way.
+        onOutput(ArraySlice(Array(buffer.readableBytesView)))
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if let status = event as? SSHChannelRequestEvent.ExitStatus, !reportedExit {
+            reportedExit = true
+            onExit(Int32(status.exitStatus))
+        }
+        context.fireUserInboundEventTriggered(event)
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        if !reportedExit {
+            reportedExit = true
+            onExit(nil)
+        }
+        onClosed()
+        context.fireChannelInactive()
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        onClosed()
+        context.close(promise: nil)
+    }
+}
