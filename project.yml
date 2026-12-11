@@ -28,6 +28,10 @@ targets:
     platform: iOS
     sources:
       - path: App
+        # The widget extension is its own target: compiling it into the app
+        # too made both targets produce the same Info.plist.
+        excludes:
+          - "Widget/**"
       - path: LICENSE
         buildPhase: resources
       - path: NOTICE.md
@@ -111,13 +115,10 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.toish.client.widgets
         INFOPLIST_KEY_CFBundleDisplayName: Toish Activity
         GENERATE_INFOPLIST_FILE: YES
-    info:
-      path: App/Widget/Info.plist
-      properties:
-        NSExtension:
-          NSExtensionPointIdentifier: com.apple.widgetkit-extension
-        # The widget shows a running command, so it needs the app's activity type.
-        NSSupportsLiveActivities: true
+        # A widget extension is declared entirely through build settings, so
+        # there is no hand-written plist that could also be copied into the app.
+        INFOPLIST_KEY_NSExtension_NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        INFOPLIST_KEY_NSSupportsLiveActivities: YES
 
   ToishTests:
     type: bundle.unit-test
