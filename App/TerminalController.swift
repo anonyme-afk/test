@@ -158,7 +158,7 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
     }
 
     /// When set, keystrokes are sent here instead of running the local shell.
-    var remoteInputByteSink: (@escaping (ArraySlice<UInt8>) -> Void)?
+    var remoteInputByteSink: ((ArraySlice<UInt8>) -> Void)?
 
     /// When set, raw output from a remote session is fed to the terminal.
     func receiveRemoteOutput(_ bytes: ArraySlice<UInt8>) {

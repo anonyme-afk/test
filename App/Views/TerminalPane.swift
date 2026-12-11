@@ -80,8 +80,10 @@ private struct TerminalSessionView: View {
                 fontSize: model.fontSize,
                 theme: model.theme,
                 isRemoteSession: isInteractiveRemote,
-                remoteOutputSource: isInteractiveRemote ? { consume in
-                    ssh.onOutput = consume
+                // The closure only hands bytes on; it captures nothing that
+                // outlives the call, so no @escaping parameter is needed.
+                remoteOutputSource: isInteractiveRemote ? { bytes in
+                    ssh.onOutput?(bytes)
                 } : nil
             )
             .overlay(alignment: .topTrailing) { runningBadge }
@@ -122,8 +124,9 @@ private struct TerminalSessionView: View {
         }
         // Keystrokes and the key bar both end up in handleTerminalInput, so
         // one sink covers them.
-        controller.remoteInputByteSink = { [weak ssh] bytes in
-            ssh?.write(bytes)
+        let bridge = ssh
+        controller.remoteInputByteSink = { bytes in
+            bridge.write(bytes)
         }
         ssh.open(
             request: request,
