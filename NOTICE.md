@@ -7,6 +7,9 @@ it, because "inspired by" and "links code" are very different obligations.
 ## Linked dependencies
 
 - **swift-nio-ssh / SwiftNIO** — Apache-2.0; SSH transport and networking.
+- **swift-crypto** — Apache-2.0; Ed25519 and ECDSA key material for SSH
+  public-key authentication (it was already in the dependency graph through
+  swift-nio-ssh; `TermuxCore` now imports it directly).
 - **SwiftTerm** — MIT; terminal view and input event handling.
 - **WasmKit** — MIT runtime; WASI module execution on Apple builds.
 - **swift-system** — Apache-2.0; system interfaces used by WasmKit.

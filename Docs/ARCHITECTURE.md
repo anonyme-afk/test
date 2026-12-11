@@ -100,7 +100,7 @@ Needs replacement:
         │ Interpreter    │◄────────────── backends ─────────────┘
         │ Session        │        ┌──────────┬──────────┬─────────────┐
         │ FileSystem     │        │ builtin  │  wasm    │  remote     │
-        │ 57 commands    │        │ in-proc  │ WasmKit  │ SSH         │
+        │ 72 commands    │        │ in-proc  │ WasmKit  │ SSH exec/PTY│
         └───────┬────────┘        └──────────┴──────────┴─────────────┘
                 │
         ┌───────▼────────┐
