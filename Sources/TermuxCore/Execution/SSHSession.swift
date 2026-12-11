@@ -133,7 +133,16 @@ public final class SSHSession: @unchecked Sendable {
                 }
                 return channel.pipeline.addHandler(outputHandler)
             }
-            let channel = try await channelPromise.futureResult.get()
+            // A refused handshake (bad host key, wrong password) closes the
+            // connection without ever answering the channel request, so the
+            // promise alone would wait forever. The close and a timeout both
+            // fail it, which is what turns a hung connection into the error
+            // the UI shows.
+            let channel = try await Self.awaitReply(
+                channelPromise,
+                on: tcp,
+                failure: Failure.closed
+            )
             session.sessionChannel = channel
 
             // PTY first, then the shell: the order matters to every server.
@@ -156,7 +165,7 @@ public final class SSHSession: @unchecked Sendable {
                 promise: ptyPromise
             )
             do {
-                try await ptyPromise.futureResult.get()
+                try await Self.awaitReply(ptyPromise, on: channel, failure: Failure.ptyRefused)
             } catch {
                 throw Failure.ptyRefused
             }
@@ -167,7 +176,7 @@ public final class SSHSession: @unchecked Sendable {
                 promise: shellPromise
             )
             do {
-                try await shellPromise.futureResult.get()
+                try await Self.awaitReply(shellPromise, on: channel, failure: Failure.shellRefused)
             } catch {
                 throw Failure.shellRefused
             }
@@ -176,6 +185,25 @@ public final class SSHSession: @unchecked Sendable {
             try? await tcp.close().get()
             throw error
         }
+    }
+
+    /// Waits for a request reply, but never past the channel closing or
+    /// `timeout`: a server that refuses the handshake closes the connection
+    /// without replying, and an `await` on the bare promise would hang.
+    private static func awaitReply<T>(
+        _ promise: EventLoopPromise<T>,
+        on channel: Channel,
+        timeout: TimeAmount = .seconds(15),
+        failure: Failure
+    ) async throws -> T {
+        let timeoutTask = channel.eventLoop.scheduleTask(in: timeout) {
+            promise.fail(failure)
+        }
+        channel.closeFuture.whenComplete { _ in
+            promise.fail(failure)
+        }
+        defer { timeoutTask.cancel() }
+        return try await promise.futureResult.get()
     }
 
     /// Sends keystrokes (or anything else the user typed) to the remote shell.
