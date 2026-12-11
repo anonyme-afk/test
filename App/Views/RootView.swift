@@ -13,6 +13,7 @@ struct RootView: View {
     private static var initialSection: Section {
         guard let name = ProcessInfo.processInfo.environment["TOISH_START_TAB"],
               let match = Section(rawValue: name) else { return .home }
+        NSLog("TOISH_START_TAB=%@ -> %@", name, match.rawValue)
         return match
     }
 
