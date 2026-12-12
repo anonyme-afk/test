@@ -48,6 +48,31 @@ struct TermuxShellCLI {
 
         let session = ShellSession(title: "cli", filesystem: filesystem)
 
+        // When stdin is not a terminal (a pipe, a file, CI), it is pumped into
+        // the session's interactive input so `read`, `cat` and anything else
+        // that consumes stdin behaves like it does in a real shell. A real
+        // terminal is left to the interactive loop below, which reads lines.
+        #if canImport(Darwin) || os(Linux)
+        let stdinIsTerminal = isatty(STDIN_FILENO) == 1
+        #else
+        // Windows has no isatty for a handle in the portable stdlib; the pipe
+        // path is still correct there, it only runs for redirected input.
+        let stdinIsTerminal = false
+        #endif
+        if !stdinIsTerminal {
+            let input = InteractiveInput()
+            session.interactiveInput = input
+            Thread.detachNewThread {
+                let handle = FileHandle.standardInput
+                while true {
+                    let chunk = handle.availableData
+                    if chunk.isEmpty { break }
+                    input.send(String(decoding: chunk, as: UTF8.self))
+                }
+                input.close()
+            }
+        }
+
         if let command {
             let status = session.run(command) { entry in
                 FileHandle.standardOutput.write(Data(entry.text.utf8))

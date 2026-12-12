@@ -132,6 +132,11 @@ public final class ShellSession: Identifiable {
     /// $1, $2, … for the current script, sourced file or function call.
     public var positional: [String] = []
 
+    /// Stdin the user can type into while a command runs. The terminal fills
+    /// it; the CLI pumps its own stdin. Nil means commands that read input
+    /// only see a redirected stdin.
+    public var interactiveInput: InteractiveInput?
+
     /// The prompt string, e.g. `~/Documents $ `.
     public var prompt: String {
         let cwd = filesystem.currentDirectory
@@ -221,6 +226,7 @@ public final class ShellSession: Identifiable {
         context.cancellation = cancellation
         context.jobTable = jobs
         context.positional = positional
+        context.interactiveInput = interactiveInput
         return context
     }
 
@@ -322,6 +328,7 @@ public final class ShellSession: Identifiable {
         context.cancellation = cancellation
         context.jobTable = jobs
         context.positional = positional
+        context.interactiveInput = interactiveInput
         let code = interpreter.execute(script, in: context)
         env["PWD"] = filesystem.currentDirectory
         lastExitCode = context.requestedExit ?? code

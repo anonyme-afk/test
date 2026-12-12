@@ -5,7 +5,7 @@ public enum ShellControl {
 
     public static var all: [AnyShellCommand] {
         [exit, aliasCommand, unalias, source, evalCommand, setVar, shCommand, testCommand, bracketCommand, sshCommand,
-         breakCommand, continueCommand, returnCommand, shiftCommand, localCommand]
+         breakCommand, continueCommand, returnCommand, shiftCommand, localCommand, readCommand]
     }
 
     // MARK: exit
@@ -358,6 +358,57 @@ public enum ShellControl {
             return Builtins.Helpers.fail(context, "shift: not enough positional parameters")
         }
         context.positional.removeFirst(count)
+        return 0
+    }
+
+    // MARK: read
+
+    /// `read [-p prompt] name…`: one line from the running command's stdin.
+    ///
+    /// This is what makes the terminal interactive for scripts: a program can
+    /// ask a question and wait while the user types the answer, which is what
+    /// `cat`, `grep` and an interpreter reading stdin also do.
+    public static let readCommand = AnyShellCommand(
+        name: "read",
+        summary: "Read one line from standard input into variables.",
+        usage: "[-p prompt] name..."
+    ) { context, args in
+        var names: [String] = []
+        var index = 0
+        while index < args.count {
+            if args[index] == "-p", index + 1 < args.count {
+                context.io.stdout(args[index + 1])
+                index += 2
+                continue
+            }
+            names.append(args[index])
+            index += 1
+        }
+        if names.isEmpty { names = ["REPLY"] }
+
+        let line: String?
+        if let input = context.interactiveInput {
+            line = input.readLine(cancellation: context.cancellation)
+        } else {
+            line = context.io.stdin()
+        }
+        guard let line else { return 1 }
+
+        // POSIX: the line is split on IFS (whitespace) and the last name gets
+        // the rest, so `read a b` on "1 2 3" gives a=1 and b="2 3".
+        let trimmed = line.hasSuffix("\n") ? String(line.dropLast()) : line
+        var fields = trimmed.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+        for (position, name) in names.enumerated() {
+            let isLast = position == names.count - 1
+            let value: String
+            if isLast {
+                value = fields.joined(separator: " ")
+                fields.removeAll()
+            } else {
+                value = fields.isEmpty ? "" : fields.removeFirst()
+            }
+            context.env[name] = value
+        }
         return 0
     }
 

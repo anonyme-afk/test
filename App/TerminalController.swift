@@ -65,6 +65,10 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
     /// Nil disables persistence, which is what tests and the CLI want.
     var queueStore: CommandQueueStore?
 
+    /// Stdin of the running command, replaced for every command so a closed
+    /// input (Ctrl-C, Ctrl-D) never leaks into the next one.
+    private var liveInput = InteractiveInput()
+
     /// Shows a long command on the Lock Screen. Display only: it never keeps
     /// the app running, it just reports what is happening.
     let commandActivity = CommandActivity()
@@ -133,6 +137,8 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
             case 3: // Ctrl-C
                 pendingTerminalInput = ""
                 input = ""
+                // Unblocks a command waiting on stdin before asking it to stop.
+                liveInput.close()
                 stop()
             case 8, 127: // Backspace
                 if !pendingTerminalInput.isEmpty { pendingTerminalInput.removeLast() }
@@ -145,6 +151,12 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
                 let line = pendingTerminalInput
                 pendingTerminalInput = ""
                 input = ""
+                if isRunning {
+                    // A command is already reading: the line goes to it, which
+                    // is what makes `read`, `cat` and `while read` interactive.
+                    liveInput.send(line + "\n")
+                    return
+                }
                 if !line.trimmingCharacters(in: .whitespaces).isEmpty { enqueue(line) }
             case 27: // Escape and cursor-key sequences are handled by SwiftTerm.
                 break
@@ -244,6 +256,8 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
         queuedCount = pendingLines.count
         saveQueue()
         isRunning = true
+        liveInput = InteractiveInput()
+        session.interactiveInput = liveInput
 
         let startedAt = Date()
         // Captured by the worker closure and by the main-queue completion:

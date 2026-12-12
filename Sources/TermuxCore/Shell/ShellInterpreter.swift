@@ -129,6 +129,9 @@ public final class ShellContext {
     /// Variables declared with `local`, with their previous values, restored
     /// when the enclosing function returns.
     public var functionLocals: [(name: String, previous: String?)] = []
+    /// Live stdin of the running command, when the user can type into it.
+    /// `readLine` uses it, and so do commands that read stdin interactively.
+    public var interactiveInput: InteractiveInput?
 
     /// True when the user asked the running command to stop.
     public var isCancelled: Bool { cancellation?.isCancelled ?? false }
@@ -355,6 +358,7 @@ public struct ShellInterpreter {
                 stageContext.io.stdin = context.io.stdin
                 stageContext.cancellation = context.cancellation
                 stageContext.jobTable = context.jobTable
+                stageContext.interactiveInput = context.interactiveInput
                 status = runSingle(command, input: input, in: stageContext)
                 input = collected.output()
             }
