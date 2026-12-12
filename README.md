@@ -36,10 +36,10 @@ Swift. That is the honest core of this project.
 
 ## Screens
 
-Five tabs plus a Settings sheet. These renders are **mockups of the real
-layout, colours and copy taken from the SwiftUI sources** (`scripts/make_screens.py`
-produces them), not screenshots: this project was built on a Windows host with
-no Xcode and no simulator, so no real capture exists yet.
+Five tabs plus a Settings sheet. These are **real screenshots of the app running in the iOS
+simulator** (Xcode 27.2, iOS 27.2), captured on an iPhone 18 Pro and checked on the sizes
+below. They are not mockups: an earlier version of this section used renders from
+`scripts/make_screens.py`, which are no longer what the README shows.
 
 <table>
 <tr>
@@ -50,9 +50,13 @@ no Xcode and no simulator, so no real capture exists yet.
 <tr>
 <td align="center"><img src="Docs/screens/files.png" width="200"><br><sub><b>Files</b><br>browse, preview, edit</sub></td>
 <td align="center"><img src="Docs/screens/sessions.png" width="200"><br><sub><b>Sessions</b><br>restored after a relaunch</sub></td>
-<td align="center"><sub>SwiftTerm renders terminal<br>output and accepts keystrokes;<br>shell commands still run<br>line-by-line without a PTY.</sub></td>
+<td align="center"><sub>Local shell stays<br>line-oriented (no PTY on iOS);<br>an SSH session gets a real PTY.</sub></td>
 </tr>
 </table>
+
+The layout is responsive, not tuned for one model: it was launched and checked on an
+iPhone SE (750x1334, the smallest), an iPhone 13 mini, an iPhone 14, an iPhone 18 Pro and
+an iPad mini.
 
 ## What actually works
 

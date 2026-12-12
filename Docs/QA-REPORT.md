@@ -373,3 +373,29 @@ fixed (commits `ae9bef1`, `070c14e`, `0b5e8af`, `3fdeaaa`):
 One SSH hang was also found and fixed (`7bf5695`): a refused handshake closed
 the connection without answering the channel request, so `SSHSession.open`
 waited forever. Each reply now fails on channel close or after 15 s.
+
+## 13. Running on several device sizes (2026-12-12)
+
+The app was launched in the iOS 27.2 simulator on every size available, and each
+screenshot was checked by its colour distribution (`scripts/png_summary.py`),
+not by eye:
+
+| Device | Screen | Result |
+| --- | --- | --- |
+| iPhone SE (3rd gen) | 750x1334 | UI drawn |
+| iPhone 13 mini | 1080x2340 | UI drawn (first capture was the launch screen; recaptured) |
+| iPhone 14 | 1170x2532 | UI drawn |
+| iPhone 18 Pro | 1206x2622 | UI drawn |
+| iPad mini | 1488x2266 | UI drawn |
+
+Two real problems were found and fixed on the way:
+
+- the widget extension had no `NSExtension` dictionary, so the simulator
+  refused to install the app ("Invalid placeholder attributes");
+- an `@StateObject` was used on a type that was not `ObservableObject`, which
+  the iOS build rejected.
+
+The `TOISH_START_TAB` environment variable does not reach the app's
+`ProcessInfo` when launched through `simctl`, so the per-screen captures were
+taken by temporarily forcing the tab in code. It is committed as an optional
+hook with no effect on the normal app.
