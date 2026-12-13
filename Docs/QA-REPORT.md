@@ -2,7 +2,7 @@
 
 Date: 2026-12-10.
 Scope: functional and UX testing of the Toish core and the iOS app sources.
-Verdict: **the portable core builds and its 312 tests pass on Windows (6 SSH tests skipped, because swift-nio-ssh has no CSPRNG there); the iOS integrations parse but the app has not been built with Xcode or run on a device/simulator because this host has no Xcode.**
+Verdict: **the portable core builds and its 320 tests pass on Windows (6 SSH tests skipped, because swift-nio-ssh has no CSPRNG there); the iOS integrations parse but the app has not been built with Xcode or run on a device/simulator because this host has no Xcode.**
 
 ---
 
@@ -271,7 +271,7 @@ interaction, because no simulator is available on this host.
 
 ## 8. Honest overall assessment
 
-The engine is in good shape: 312 tests pass, a 49-command journey runs
+The engine is in good shape: 320 tests pass, a 49-command journey runs
 correctly, and the five bugs this pass found are fixed and pinned by tests.
 The credential path is sound by construction (secrets only by Keychain
 reference, and redacted from the transcript before it is written).
@@ -355,7 +355,7 @@ This is what the earlier sections could not do.
 
 | Check | Result |
 | --- | --- |
-| `swift test` (macOS, arm64) | **312 tests, 0 failures** (the 6 SSH tests that skip on Windows run here) |
+| `swift test` (macOS, arm64) | **320 tests, 0 failures** (the 6 SSH tests that skip on Windows run here) |
 | `xcodegen generate` | succeeded, including the widget extension target |
 | `xcodebuild -scheme Toish -destination 'generic/platform=iOS'` | **BUILD SUCCEEDED** |
 | Running the app | not done: no simulator runtime is installed on that Mac |
@@ -414,6 +414,23 @@ core, the shell language, the SSH host-key policy and the utility commands.
 | `ssh-forget-host` | `Commands/ShellControl.swift` | unit test |
 | 14 utility commands: `basename dirname rmdir expr cmp comm tac fold paste shuf mktemp realpath truncate` | `Commands/CoreUtils.swift` | unit tests |
 
-Result on Windows: `swift test` → **312 tests, 0 failures** (the SSH tests that
+Result on Windows: `swift test` → **320 tests, 0 failures** (the SSH tests that
 need a CSPRNG skip). The iOS target was **not** rebuilt in this pass: Xcode is
 not available on this host, and the user runs that build themselves.
+
+## 16. TerminalIO: one seam for three engines
+
+The terminal screen no longer knows what produces its bytes. `TerminalIO`
+(`Sources/TermuxCore/Screen/TerminalIO.swift`) is a small protocol: output,
+close, write, resize. Three implementations:
+
+| Implementation | Side | State |
+| --- | --- | --- |
+| `ClosureTerminal` | tests, and any closure-driven engine | done, 8 unit tests |
+| `SSHTerminalBridge` (app) | remote PTY over swift-nio-ssh | conforms; the app target was not rebuilt here |
+| WASI adapter | a module's stdin/stdout | the Wasm command exists; the adapter is not written yet |
+
+`TerminalIOKind.ownsLineDiscipline` is the part that matters for behaviour:
+the integrated shell has none (the terminal echoes and edits), while an SSH PTY
+or a WASI program owns its own, so the terminal must send raw bytes and stay out
+of the way.

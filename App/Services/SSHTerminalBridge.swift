@@ -18,10 +18,20 @@ final class SSHTerminalBridge: ObservableObject, @unchecked Sendable {
 
     /// Bytes from the server: feed them to the terminal view as-is.
     /// Always delivered on the main queue.
-    var onOutput: ((ArraySlice<UInt8>) -> Void)?
+    private var outputHandler: ((ArraySlice<UInt8>) -> Void)?
     /// Called once when the session ends, with the exit status if known.
     /// Always delivered on the main queue.
-    var onClose: ((Int32?) -> Void)?
+    private var closeHandler: ((Int32?) -> Void)?
+
+    var onOutput: ((ArraySlice<UInt8>) -> Void)? {
+        get { outputHandler }
+        set { outputHandler = newValue }
+    }
+
+    var onClose: ((Int32?) -> Void)? {
+        get { closeHandler }
+        set { closeHandler = newValue }
+    }
     /// Connection progress and errors, shown in the terminal like a shell
     /// notice. Always delivered on the main queue.
     var onNotice: ((String) -> Void)?
@@ -98,4 +108,13 @@ final class SSHTerminalBridge: ObservableObject, @unchecked Sendable {
         lock.withLock { isOpen = false }
         Task { await session?.close() }
     }
+}
+
+// MARK: - TerminalIO
+
+extension SSHTerminalBridge: TerminalIO {
+
+    var kind: TerminalIOKind { .sshPTY }
+
+    var isOpen: Bool { connected }
 }

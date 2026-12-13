@@ -180,13 +180,14 @@ Sources/TermuxCore/           portable core, no UIKit
   Model/                      Profile, ProfileValidator, SampleProfiles, DeepLink
   Shell/                      tokenizer, parser, control flow, interpreter,
                               filesystem, session, job control
-  Screen/                     TerminalScreen, the VT state machine
+  Screen/                     TerminalScreen (VT state machine), TerminalIO
+                              (the seam shared by the shell, WASI and SSH)
   Commands/                   the 86 builtins (plus job control in Shell/)
   Execution/                  BackendCapability, ProfileLauncher, RemoteTransport,
                               RemoteLauncher, SSHAuthentication, SSHSession,
                               SSHKeyLoader, KnownHosts (trust on first use)
 Sources/TermuxShellCLI/       headless driver for tests and CI
-Tests/TermuxCoreTests/        312 unit and end-to-end tests
+Tests/TermuxCoreTests/        320 unit and end-to-end tests
 App/                          SwiftUI app (iOS target, built in Xcode)
   Views/                      Home, Terminal, Profiles, Editor, Files, Sessions
 Docs/ARCHITECTURE.md          research, feasibility, roadmap

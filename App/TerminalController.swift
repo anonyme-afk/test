@@ -170,7 +170,41 @@ final class TerminalController: ObservableObject, @unchecked Sendable {
     }
 
     /// When set, keystrokes are sent here instead of running the local shell.
-    var remoteInputByteSink: ((ArraySlice<UInt8>) -> Void)?
+    /// This is the seam the three engines share: an SSH PTY, a WASI module or
+    /// the integrated shell all look the same from the terminal's side.
+    var inputTarget: TerminalIO?
+
+    /// Backing store for `inputTarget`, so an existing call site that only
+    /// knows about a byte sink keeps working during the migration.
+    var remoteInputByteSink: ((ArraySlice<UInt8>) -> Void)? {
+        get { inputTarget.map { target in { bytes in target.write(bytes) } } ?? legacyByteSink }
+        set { legacyByteSink = newValue }
+    }
+
+    /// The plain closure sink used when no `TerminalIO` is attached.
+    private var legacyByteSink: ((ArraySlice<UInt8>) -> Void)?
+
+    /// Attaches an engine. Its output goes to the screen and its close ends the
+    /// session exactly as a finished remote shell does.
+    func attach(_ target: TerminalIO) {
+        inputTarget = target
+        target.onOutput = { [weak self] bytes in
+            guard let self else { return }
+            self.receiveRemoteOutput(bytes)
+        }
+        target.onClose = { [weak self] status in
+            guard let self else { return }
+            self.inputTarget = nil
+            self.revision &+= 1
+            _ = status
+        }
+    }
+
+    /// Detaches the engine, closing it first.
+    func detach() {
+        inputTarget?.close()
+        inputTarget = nil
+    }
 
     /// When set, raw output from a remote session is fed to the terminal.
     func receiveRemoteOutput(_ bytes: ArraySlice<UInt8>) {

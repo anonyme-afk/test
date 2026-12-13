@@ -117,17 +117,12 @@ private struct TerminalSessionView: View {
         ssh.onNotice = { [weak controller] text in
             controller?.receiveRemoteOutput(ArraySlice(Array(text.utf8)))
         }
-        // The bridge delivers on the main queue already, so the server's bytes
-        // go straight into the terminal's VT parser.
-        ssh.onOutput = { [weak controller] bytes in
-            controller?.receiveRemoteOutput(bytes)
-        }
         // Keystrokes and the key bar both end up in handleTerminalInput, so
-        // one sink covers them.
-        let bridge = ssh
-        controller.remoteInputByteSink = { bytes in
-            bridge.write(bytes)
-        }
+        // one sink covers them. The bridge is a TerminalIO, which is the same
+        // protocol a WASI module or the local shell would use; attach also
+        // wires its output into the terminal's VT parser. It is set before
+        // the session opens, so no output is lost during the handshake.
+        controller.attach(ssh)
         ssh.open(
             request: request,
             credential: controller.session.remoteCredential,
