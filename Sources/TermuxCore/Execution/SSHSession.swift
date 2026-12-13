@@ -18,6 +18,8 @@ public final class SSHSession: @unchecked Sendable {
     public enum Failure: Error, CustomStringConvertible {
         case missingHostKey
         case invalidHostKey
+        /// The host presented a different key than the one recorded earlier.
+        case hostKeyChanged(host: String, previous: String, presented: String)
         case unsupportedAuth(RemoteRequest.AuthMethod)
         case missingCredential
         case invalidPrivateKey(String)
@@ -31,6 +33,13 @@ public final class SSHSession: @unchecked Sendable {
                 return "SSH refused the connection because this profile has no pinned host public key."
             case .invalidHostKey:
                 return "The pinned SSH host key is not a valid OpenSSH public key."
+            case .hostKeyChanged(let host, let previous, let presented):
+                return """
+                The host key of \(host) changed: refusing to connect.
+                known:    \(previous)
+                offered:  \(presented)
+                If the server really rotated its key, forget the old one first (ssh-forget-host \(host)).
+                """
             case .unsupportedAuth(let method):
                 return "\(method.displayName) authentication is not supported by this transport."
             case .missingCredential:
@@ -69,24 +78,41 @@ public final class SSHSession: @unchecked Sendable {
     ///
     /// `credential` is the secret behind the request's `keychain:` reference:
     /// a password, a keyboard-interactive answer, or an OpenSSH private key.
+    ///
+    /// Host key checking is either pinned (when the profile carries one) or
+    /// trust-on-first-use against `knownHostsPath`, which is what OpenSSH does
+    /// by default. Pass nil for `knownHosts` to require a pinned key.
     public static func open(
         _ request: RemoteRequest,
         credential: String?,
         terminalType: String = "xterm-256color",
         columns: Int = 80,
         rows: Int = 24,
+        knownHosts: KnownHosts.Configuration? = nil,
         onOutput: @escaping (ArraySlice<UInt8>) -> Void,
         onClose: @escaping (Int32?) -> Void
     ) async throws -> SSHSession {
         try request.validate()
-        guard let pinned = request.hostKey, !pinned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+
+        // A pinned key wins when the profile has one: it is a deliberate,
+        // stronger statement than "trust the first key I saw".
+        let serverAuth: NIOSSHClientServerAuthenticationDelegate
+        if let pinned = request.hostKey, !pinned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let expectedKey: NIOSSHPublicKey
+            do {
+                expectedKey = try NIOSSHPublicKey(openSSHPublicKey: pinned)
+            } catch {
+                throw Failure.invalidHostKey
+            }
+            serverAuth = PinnedHostKey(expected: expectedKey)
+        } else if let knownHosts {
+            serverAuth = TrustOnFirstUseHostKey(
+                host: "\(request.host):\(request.port)",
+                path: knownHosts.path,
+                filesystem: knownHosts.filesystem
+            )
+        } else {
             throw Failure.missingHostKey
-        }
-        let expectedKey: NIOSSHPublicKey
-        do {
-            expectedKey = try NIOSSHPublicKey(openSSHPublicKey: pinned)
-        } catch {
-            throw Failure.invalidHostKey
         }
 
         let auth = try SSHAuthentication.make(for: request, credential: credential)
@@ -100,7 +126,7 @@ public final class SSHSession: @unchecked Sendable {
             .connectTimeout(.seconds(20))
             .channelInitializer { channel in
                 let handler = NIOSSHHandler(
-                    role: .client(.init(userAuthDelegate: auth, serverAuthDelegate: PinnedHostKey(expected: expectedKey))),
+                    role: .client(.init(userAuthDelegate: auth, serverAuthDelegate: serverAuth)),
                     allocator: channel.allocator,
                     inboundChildChannelInitializer: nil
                 )

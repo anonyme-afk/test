@@ -132,6 +132,9 @@ public final class ShellContext {
     /// Live stdin of the running command, when the user can type into it.
     /// `readLine` uses it, and so do commands that read stdin interactively.
     public var interactiveInput: InteractiveInput?
+    /// Here-document bodies collected for this line, by the key the rewritten
+    /// line redirects from. Empty when the line had none.
+    public var heredocBodies: [String: String] = [:]
 
     /// True when the user asked the running command to stop.
     public var isCancelled: Bool { cancellation?.isCancelled ?? false }
@@ -469,16 +472,22 @@ public struct ShellInterpreter {
         }
 
         if let inputPath = command.inputRedirect {
-            let path = context.resolve(inputPath)
-            do {
-                let data = try context.filesystem.read(path)
-                let text = String(decoding: data, as: UTF8.self)
-                io.stdin = { text }
-            } catch {
-                io.stderr("\(inputPath): \(error)\n")
-                finishRedirect?()
-                finishErrorRedirect?()
-                return 1
+            // A here-document body was rewritten into a key: it never touches
+            // the filesystem.
+            if let body = context.heredocBodies[inputPath] {
+                io.stdin = { body }
+            } else {
+                let path = context.resolve(inputPath)
+                do {
+                    let data = try context.filesystem.read(path)
+                    let text = String(decoding: data, as: UTF8.self)
+                    io.stdin = { text }
+                } catch {
+                    io.stderr("\(inputPath): \(error)\n")
+                    finishRedirect?()
+                    finishErrorRedirect?()
+                    return 1
+                }
             }
         } else if !input.isEmpty {
             io.stdin = { input }

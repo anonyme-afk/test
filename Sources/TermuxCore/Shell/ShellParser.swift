@@ -202,7 +202,8 @@ public enum ShellParser {
         environment: [String: String],
         home: String?,
         lastExitCode: Int32,
-        commandSubstituter: ((String) -> String)? = nil
+        commandSubstituter: ((String) -> String)? = nil,
+        pathGlobber: ((String) -> [String]?)? = nil
     ) throws -> ShellScript {
         var trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         // A trailing `\` continues on the next line; interactive shells handle
@@ -216,7 +217,8 @@ public enum ShellParser {
             environment: environment,
             home: home,
             lastExitCode: lastExitCode,
-            commandSubstituter: commandSubstituter
+            commandSubstituter: commandSubstituter,
+            pathGlobber: pathGlobber
         )
         return try parse(tokens)
     }

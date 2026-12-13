@@ -100,7 +100,7 @@ Needs replacement:
         │ Interpreter    │◄────────────── backends ─────────────┘
         │ Session        │        ┌──────────┬──────────┬─────────────┐
         │ FileSystem     │        │ builtin  │  wasm    │  remote     │
-        │ 72 commands    │        │ in-proc  │ WasmKit  │ SSH exec/PTY│
+        │ 86 commands    │        │ in-proc  │ WasmKit  │ SSH exec/PTY│
         └───────┬────────┘        └──────────┴──────────┴─────────────┘
                 │
         ┌───────▼────────┐
@@ -169,7 +169,7 @@ real process tree exists and `tmux`/`screen` can hold the session.
 | Phase | Deliverable | State |
 | --- | --- | --- |
 | 1 | Research, licence audit, architecture | Done |
-| 2 | Portable core: tokenizer, parser, control flow, interpreter, VFS, 72 commands | **Done, tested** |
+| 2 | Portable core: tokenizer, parser, control flow, interpreter, VFS, 86 commands | **Done, tested** |
 | 3 | Profile system: model, validation, import/export, launcher | **Done, tested** |
 | 4 | SwiftUI app: 6 sections, terminal, file manager, editor | **Done, not yet compiled on a Mac** |
 | 5 | SwiftTerm terminal rendering and keyboard input | Implemented; shell is still line-oriented without a PTY |

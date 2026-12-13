@@ -49,7 +49,8 @@ final class SSHTerminalBridge: ObservableObject, @unchecked Sendable {
         request: RemoteRequest,
         credential: String?,
         columns: Int,
-        rows: Int
+        rows: Int,
+        knownHosts: KnownHosts.Configuration? = nil
     ) {
         onNotice?("connecting to \(request.user)@\(request.host):\(request.port)…\n")
         Task { [weak self] in
@@ -60,6 +61,7 @@ final class SSHTerminalBridge: ObservableObject, @unchecked Sendable {
                     credential: credential,
                     columns: columns,
                     rows: rows,
+                    knownHosts: knownHosts,
                     onOutput: { [weak self] bytes in
                         self?.deliver { self?.onOutput?(bytes) }
                     },

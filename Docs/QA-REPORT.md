@@ -2,7 +2,7 @@
 
 Date: 2026-12-10.
 Scope: functional and UX testing of the Toish core and the iOS app sources.
-Verdict: **the portable core builds and its 258 tests pass on Windows (6 SSH tests skipped, because swift-nio-ssh has no CSPRNG there); the iOS integrations parse but the app has not been built with Xcode or run on a device/simulator because this host has no Xcode.**
+Verdict: **the portable core builds and its 312 tests pass on Windows (6 SSH tests skipped, because swift-nio-ssh has no CSPRNG there); the iOS integrations parse but the app has not been built with Xcode or run on a device/simulator because this host has no Xcode.**
 
 ---
 
@@ -271,7 +271,7 @@ interaction, because no simulator is available on this host.
 
 ## 8. Honest overall assessment
 
-The engine is in good shape: 258 tests pass, a 49-command journey runs
+The engine is in good shape: 312 tests pass, a 49-command journey runs
 correctly, and the five bugs this pass found are fixed and pinned by tests.
 The credential path is sound by construction (secrets only by Keychain
 reference, and redacted from the transcript before it is written).
@@ -355,7 +355,7 @@ This is what the earlier sections could not do.
 
 | Check | Result |
 | --- | --- |
-| `swift test` (macOS, arm64) | **258 tests, 0 failures** (the 6 SSH tests that skip on Windows run here) |
+| `swift test` (macOS, arm64) | **312 tests, 0 failures** (the 6 SSH tests that skip on Windows run here) |
 | `xcodegen generate` | succeeded, including the widget extension target |
 | `xcodebuild -scheme Toish -destination 'generic/platform=iOS'` | **BUILD SUCCEEDED** |
 | Running the app | not done: no simulator runtime is installed on that Mac |
@@ -399,3 +399,21 @@ The `TOISH_START_TAB` environment variable does not reach the app's
 `ProcessInfo` when launched through `simctl`, so the per-screen captures were
 taken by temporarily forcing the tab in code. It is committed as an optional
 hook with no effect on the normal app.
+
+## 15. Termux-parity pass (2026-12-13)
+
+Everything that does not need Xcode was done on the Windows host: the portable
+core, the shell language, the SSH host-key policy and the utility commands.
+
+| Addition | Where | Verified |
+| --- | --- | --- |
+| `${V:-x}`, `${#V}`, `${V#pat}`, `${V%pat}`, `${V/a/b}`, `${V:o:l}` | `Shell/ParameterExpansion.swift` | unit tests in `ShellSyntaxTests` |
+| Pathname expansion (`*.swift`, `dir/*`) | `Shell/PathGlob.swift`, injected into the tokenizer like command substitution | unit tests, including the hidden-file and no-match rules |
+| Here-documents `<<EOF`, `<<-EOF`, here-strings `<<<` | `Shell/HereDocument.swift`, bodies kept in `ShellContext.heredocBodies` | end-to-end tests through a session |
+| `known_hosts` trust-on-first-use + changed-key refusal | `Execution/KnownHosts.swift`, wired in `SSHSession.open` and `SSHTerminalBridge` | unit tests; the SSH handshake tests still skip on Windows |
+| `ssh-forget-host` | `Commands/ShellControl.swift` | unit test |
+| 14 utility commands: `basename dirname rmdir expr cmp comm tac fold paste shuf mktemp realpath truncate` | `Commands/CoreUtils.swift` | unit tests |
+
+Result on Windows: `swift test` → **312 tests, 0 failures** (the SSH tests that
+need a CSPRNG skip). The iOS target was **not** rebuilt in this pass: Xcode is
+not available on this host, and the user runs that build themselves.

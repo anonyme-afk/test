@@ -97,6 +97,9 @@ extension ShellInterpreter {
                 lastExitCode: context.session?.lastExitCode ?? 0,
                 commandSubstituter: context.session.map { session in
                     { session.substitute($0) }
+                },
+                pathGlobber: { pattern in
+                    PathGlob.expand(pattern, filesystem: context.filesystem, home: context.home)
                 }
             )
             return execute(script, in: context)
@@ -259,7 +262,10 @@ extension ShellInterpreter {
             trimmed,
             environment: context.environment,
             home: context.home,
-            lastExitCode: context.session?.lastExitCode ?? 0
+            lastExitCode: context.session?.lastExitCode ?? 0,
+            pathGlobber: { pattern in
+                PathGlob.expand(pattern, filesystem: context.filesystem, home: context.home)
+            }
         ) else {
             return trimmed.split(separator: " ").map(String.init)
         }

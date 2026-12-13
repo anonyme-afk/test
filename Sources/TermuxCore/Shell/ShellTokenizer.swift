@@ -35,6 +35,8 @@ public enum ShellTokenizer {
         case trailingBackslash
         case unterminatedVariable
         case unterminatedCommandSubstitution
+        /// `${VAR:?message}`: the variable is unset or null.
+        case badParameter(String)
 
         public var description: String {
             switch self {
@@ -43,6 +45,7 @@ public enum ShellTokenizer {
             case .trailingBackslash: return "trailing backslash"
             case .unterminatedVariable: return "unterminated ${...}"
             case .unterminatedCommandSubstitution: return "unterminated command substitution"
+            case .badParameter(let message): return message
             }
         }
     }
@@ -52,19 +55,28 @@ public enum ShellTokenizer {
         environment: [String: String] = [:],
         home: String? = nil,
         lastExitCode: Int32 = 0,
-        commandSubstituter: ((String) -> String)? = nil
+        commandSubstituter: ((String) -> String)? = nil,
+        pathGlobber: ((String) -> [String]?)? = nil
     ) throws -> [ShellToken] {
         let chars = Array(line)
         var tokens: [ShellToken] = []
         var buffer = ""
         var bufferStarted = false
+        // True when the current word contains an unquoted wildcard, so the
+        // glob is only tried on words that could actually be one.
+        var bufferHasMeta = false
         var i = 0
 
         func flush() {
             if bufferStarted {
-                tokens.append(.word(buffer))
+                if bufferHasMeta, let pathGlobber, let expanded = pathGlobber(buffer), !expanded.isEmpty {
+                    for name in expanded { tokens.append(.word(name)) }
+                } else {
+                    tokens.append(.word(buffer))
+                }
                 buffer = ""
                 bufferStarted = false
+                bufferHasMeta = false
             }
         }
 
@@ -233,6 +245,7 @@ public enum ShellTokenizer {
                 i += 1
 
             default:
+                if c == "*" || c == "?" || c == "[" { bufferHasMeta = true }
                 buffer.append(c)
                 bufferStarted = true
                 i += 1
@@ -334,13 +347,45 @@ public enum ShellTokenizer {
 
         if chars[after] == "{" {
             var j = after + 1
-            var name = ""
-            while j < chars.count, chars[j] != "}" {
-                name.append(chars[j])
+            var depth = 1
+            var content = ""
+            var inSingle = false
+            while j < chars.count {
+                let c = chars[j]
+                // `${X:-${Y}}` nests, so the closing brace is the matching one.
+                if c == "{" && !inSingle { depth += 1 }
+                if c == "}" && !inSingle {
+                    depth -= 1
+                    if depth == 0 { break }
+                }
+                if c == "'" { inSingle.toggle() }
+                content.append(c)
                 j += 1
             }
-            guard j < chars.count else { return ("${" + name, j) }
-            return (environment[name] ?? "", j + 1)
+            guard j < chars.count else { throw LexError.unterminatedVariable }
+            do {
+                let value = try ParameterExpansion.expand(
+                    content,
+                    environment: environment,
+                    expandWord: { word in
+                        // A default value is a word like any other: it keeps
+                        // quotes, expansions and escapes.
+                        let tokens = (try? ShellTokenizer.tokenize(
+                            word,
+                            environment: environment,
+                            lastExitCode: lastExitCode,
+                            commandSubstituter: commandSubstituter
+                        )) ?? []
+                        return tokens.compactMap {
+                            if case .word(let text) = $0 { return text }
+                            return nil
+                        }.joined(separator: " ")
+                    }
+                )
+                return (value, j + 1)
+            } catch let failure as ParameterExpansion.Failure {
+                throw LexError.badParameter(failure.message)
+            }
         }
 
         var j = after

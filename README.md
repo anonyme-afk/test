@@ -68,18 +68,27 @@ The engine is real, not a mock, and it is tested:
   single/double quotes, aliases (including `cmd`/`bash` compatibility aliases:
   `dir`, `ll`, `la`, `copy`, `del`, `md`, `move`, `ren`, `cls`, `where`,
   `printenv`, `curl`, `bash`).
+- Parameter expansion beyond the bare name: `${V:-default}` (and `-`, `:=`,
+  `:+`, `:?`), `${#V}`, `${V#pat}` / `${V##pat}` / `${V%pat}` / `${V%%pat}`,
+  `${V/old/new}` / `${V//old/new}` and `${V:offset:length}`, with nesting.
+- Pathname expansion: an unquoted `*.swift` becomes the files that exist, a
+  pattern that matches nothing is left untouched, and `*` never matches a
+  leading dot. Quoted words are never expanded.
+- Here-documents `<<EOF`, `<<-EOF` (tab-stripping) and here-strings `<<<word`,
+  quoted delimiters disabling expansion, fed through an in-memory body table so
+  no temporary file is ever written.
 - Control flow: `if`/`elif`/`else`, `for … in`, `while`, `until`, `case … esac`,
   functions (`name() { … }` and `function name { … }`), `break`/`continue`
   with levels, `return`, `local`, `shift`, and `{ … }` / `( … )` groups.
   Each command is expanded when it runs, not when the line is read, so
   `y=1; echo $y` prints `1` and a loop body sees the previous iteration.
-- **72 commands**, grouped:
-  - files: `ls cat cp mv rm mkdir touch stat find du tree pwd cd sha256sum`
-  - text: `echo printf wc head tail grep sed sort uniq cut tr rev tee nl base64 diff xargs json`
+- **86 commands**, grouped:
+  - files: `ls cat cp mv rm mkdir rmdir touch stat find du tree pwd cd sha256sum truncate mktemp realpath`
+  - text: `echo printf wc head tail grep sed sort uniq cut tr rev tee nl base64 diff xargs json fold paste tac shuf comm cmp expr`
   - system: `uname whoami date env export unset history clear help type which
-    sleep true false seq yes`
+    sleep true false seq yes basename dirname`
   - control: `sh test [ alias unalias source eval exit set jobs fg bg wait ssh
-    break continue return shift local`
+    ssh-forget-host break continue return shift local`
   - package: `apt`
   - network: `http ping ipconfig`
 - A sandboxed filesystem that refuses to leave its root.
@@ -117,7 +126,7 @@ The engine is real, not a mock, and it is tested:
   suspension, and a Live Activity that *shows* a running command on the Lock
   Screen (display only, never a way to keep running).
 - **WASI modules run in-process with WasmKit** on Apple platforms. `wasm <module.wasm> [args…]` runs a module stored in the app filesystem; it is interpreted, not a downloaded native executable. The `external` backend remains unavailable. Windows builds omit WasmKit because its dependency graph does not compile with the Windows Swift toolchain.
-- **SSH is implemented with swift-nio-ssh** and validates a pinned server host key before authenticating. Password and public-key credentials (Ed25519, ECDSA P-256/P-384/P-521) are stored by Keychain reference, and `SSHSession` keeps a channel open with an allocated **PTY**, so interactive programs on a remote host (`vim`, `htop`, `tmux`) work. `RemoteTransport` still covers one-shot exec requests. Limitations: agent and keyboard-interactive auth are not supported (swift-nio-ssh implements public-key, password and host-based only), the private key must be unencrypted OpenSSH format, and SFTP/port forwarding are not implemented. The SSH stack has no CSPRNG on Windows, so its tests run on macOS and Linux only.
+- **SSH is implemented with swift-nio-ssh**. Host keys are checked two ways: a key pinned in the profile wins when present, otherwise `known_hosts` trust-on-first-use records the key on the first connection and **refuses a changed key** afterwards (`ssh-forget-host [host:port]` lists or forgets entries after a legitimate rotation). Password and public-key credentials (Ed25519, ECDSA P-256/P-384/P-521) are stored by Keychain reference, and `SSHSession` keeps a channel open with an allocated **PTY**, so interactive programs on a remote host (`vim`, `htop`, `tmux`) work. `RemoteTransport` still covers one-shot exec requests. Limitations: agent and keyboard-interactive auth are not supported (swift-nio-ssh implements public-key, password and host-based only), the private key must be unencrypted OpenSSH format, and SFTP/port forwarding are not implemented. The SSH stack has no CSPRNG on Windows, so its tests run on macOS and Linux only.
 
 - A single long command cannot be interrupted mid-way: the interpreter is
   synchronous and checks a cooperative flag between pipeline stages. The UI says
@@ -141,7 +150,7 @@ The engine is real, not a mock, and it is tested:
        │ Interpreter    │      ┌──────────┬──────────┬─────────────┐
        │ Session        │      │ builtin  │  wasm    │  remote     │
        │ FileSystem     │      │ in-proc  │ WasmKit  │ SSH exec/PTY│
-       │ 72 commands    │      └──────────┴──────────┴─────────────┘
+       │ 86 commands    │      └──────────┴──────────┴─────────────┘
        └───────┬────────┘
                │
        ┌───────▼────────┐
@@ -172,12 +181,12 @@ Sources/TermuxCore/           portable core, no UIKit
   Shell/                      tokenizer, parser, control flow, interpreter,
                               filesystem, session, job control
   Screen/                     TerminalScreen, the VT state machine
-  Commands/                   the 72 builtins (plus job control in Shell/)
+  Commands/                   the 86 builtins (plus job control in Shell/)
   Execution/                  BackendCapability, ProfileLauncher, RemoteTransport,
                               RemoteLauncher, SSHAuthentication, SSHSession,
-                              SSHKeyLoader
+                              SSHKeyLoader, KnownHosts (trust on first use)
 Sources/TermuxShellCLI/       headless driver for tests and CI
-Tests/TermuxCoreTests/        250 unit and end-to-end tests
+Tests/TermuxCoreTests/        312 unit and end-to-end tests
 App/                          SwiftUI app (iOS target, built in Xcode)
   Views/                      Home, Terminal, Profiles, Editor, Files, Sessions
 Docs/ARCHITECTURE.md          research, feasibility, roadmap
@@ -347,7 +356,7 @@ no Termux source is included, so no Termux copyright notice is reproduced.
 | Phase | Deliverable | State |
 | --- | --- | --- |
 | 1 | Research, licence audit, architecture | done |
-| 2 | Portable core: tokenizer, parser, control flow, interpreter, VFS, 72 commands | done, tested |
+| 2 | Portable core: tokenizer, parser, control flow, interpreter, VFS, 86 commands | done, tested |
 | 3 | Profile system: model, validation, import/export, launcher | done, tested |
 | 4 | SwiftUI app: five tabs, terminal, file manager, editor, widget extension | builds with Xcode; not yet run on a simulator or device |
 | 5 | SwiftTerm rendering and keyboard input | implemented; the local shell stays line-oriented (no PTY exists on iOS), an SSH session gets a real remote PTY |

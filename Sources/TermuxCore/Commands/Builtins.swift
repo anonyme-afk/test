@@ -33,6 +33,7 @@ public enum Builtins {
         for command in Files.all { registry.register(command) }
         for command in Text.all { registry.register(command) }
         for command in System.all { registry.register(command) }
+        for command in CoreUtils.all { registry.register(command) }
         for command in ShellControl.all { registry.register(command) }
         for command in Network.all { registry.register(command) }
         AptCommands.install(into: registry)

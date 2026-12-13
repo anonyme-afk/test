@@ -182,8 +182,9 @@ public final class ShellSession: Identifiable {
 
         // A line that arrives while a construct is open completes it: the whole
         // text runs as one unit, and the individual lines are never re-echoed.
-        // While it is still open (an `if` with no `fi` yet), it keeps waiting
-        // instead of running a half-parsed block.
+        // While it is still open (an `if` with no `fi` yet, a here-document
+        // still awaiting its delimiter), it keeps waiting instead of running a
+        // half-parsed block.
         if !continuation.isEmpty {
             continuation.append(trimmed)
             let whole = continuation.joined(separator: "\n")
@@ -209,7 +210,18 @@ public final class ShellSession: Identifiable {
             stderr: { [weak self] text in self?.append(.init(stream: .error, text: text), onOutput: effectiveOutput) }
         )
         let context = makeContext(io: io)
-        let code = interpreter.executeLine(trimmed, in: context)
+        // Here-documents are rewritten into `< key` redirects whose bodies live
+        // in the context, so nothing is written to disk and the in-memory
+        // filesystem behaves exactly like the sandboxed one.
+        let here = HereDocument.rewrite(
+            trimmed,
+            environment: parseEnvironment,
+            home: filesystem.home,
+            lastExitCode: lastExitCode,
+            commandSubstituter: { [weak self] inner in self?.substitute(inner) ?? "" }
+        )
+        context.heredocBodies = here.bodies
+        let code = interpreter.executeLine(here.text, in: context)
         return finish(script: code, context: context)
     }
 
@@ -257,11 +269,13 @@ public final class ShellSession: Identifiable {
     private var continuation: [String] = []
 
     /// True when `text` ends inside a block that still needs its closing
-    /// keyword (`if` without `fi`, `for` without `done`).
+    /// keyword (`if` without `fi`, `for` without `done`) or inside a
+    /// here-document that is still waiting for its delimiter.
     ///
     /// An unterminated quote is *not* a continuation: it is reported as the
     /// error it is, which is what a one-shot line and the CLI expect.
     private func isStructurallyIncomplete(_ text: String) -> Bool {
+        if HereDocument.split(text).incomplete { return true }
         guard let tokens = try? ShellStructure.tokenize(text) else { return false }
         guard ShellControlFlowParser.isCompound(tokens) else { return false }
         do {
@@ -312,6 +326,9 @@ public final class ShellSession: Identifiable {
             lastExitCode: lastExitCode,
             commandSubstituter: { [weak self] inner in
                 self?.substitute(inner) ?? ""
+            },
+            pathGlobber: { [filesystem] pattern in
+                PathGlob.expand(pattern, filesystem: filesystem, home: filesystem.home)
             }
         ) else {
             return ""

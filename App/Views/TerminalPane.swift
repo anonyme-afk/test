@@ -132,7 +132,11 @@ private struct TerminalSessionView: View {
             request: request,
             credential: controller.session.remoteCredential,
             columns: controller.screen.columns,
-            rows: controller.screen.rows
+            rows: controller.screen.rows,
+            // Known_hosts lives in the session's own filesystem, so a host
+            // trusted once stays trusted across launches, and a key that
+            // changes is refused instead of silently accepted.
+            knownHosts: KnownHosts.Configuration(filesystem: controller.session.filesystem)
         )
     }
 

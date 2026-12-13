@@ -16,6 +16,7 @@ Package.resolved
 # Xcode generated
 *.xcodeproj/xcuserdata/
 *.xcworkspace/xcuserdata/
+*.xcarchive/
 
 # Secrets: never commit anything that could hold a credential
 .env

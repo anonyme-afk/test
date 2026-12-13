@@ -5,7 +5,7 @@ public enum ShellControl {
 
     public static var all: [AnyShellCommand] {
         [exit, aliasCommand, unalias, source, evalCommand, setVar, shCommand, testCommand, bracketCommand, sshCommand,
-         breakCommand, continueCommand, returnCommand, shiftCommand, localCommand, readCommand]
+         sshForgetHost, breakCommand, continueCommand, returnCommand, shiftCommand, localCommand, readCommand]
     }
 
     // MARK: exit
@@ -312,6 +312,36 @@ public enum ShellControl {
             let redactor = context.session?.redactor ?? .empty
             return Builtins.Helpers.fail(context, "ssh: \(redactor.redact(String(describing: error)))")
         }
+    }
+
+    // MARK: ssh-known-hosts
+
+    /// `ssh-forget-host [host:port]`: removes a remembered host key.
+    ///
+    /// After a legitimate server key rotation, the stored key must be dropped
+    /// deliberately, and this is that act. It never happens automatically, so
+    /// a man-in-the-middle cannot make the app forget what it knew.
+    public static let sshForgetHost = AnyShellCommand(
+        name: "ssh-forget-host",
+        summary: "Forget a remembered SSH host key (use after a legitimate key rotation).",
+        usage: "[host:port]"
+    ) { context, args in
+        let path = KnownHosts.defaultPath
+        var store = KnownHosts.load(from: path, filesystem: context.filesystem)
+        guard let host = args.first else {
+            guard !store.entries.isEmpty else {
+                context.io.stdout("no known host\n")
+                return 0
+            }
+            for entry in store.entries {
+                context.io.stdout("\(entry.host)  \(entry.fingerprint)\n")
+            }
+            return 0
+        }
+        store.forget(host: host)
+        store.save(to: path, filesystem: context.filesystem)
+        context.io.stdout("forgot \(host)\n")
+        return 0
     }
 
     // MARK: break / continue / return
