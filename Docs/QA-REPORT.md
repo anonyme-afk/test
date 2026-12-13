@@ -2,7 +2,7 @@
 
 Date: 2026-12-10.
 Scope: functional and UX testing of the Toish core and the iOS app sources.
-Verdict: **the portable core builds and its 320 tests pass on Windows (6 SSH tests skipped, because swift-nio-ssh has no CSPRNG there); the iOS integrations parse but the app has not been built with Xcode or run on a device/simulator because this host has no Xcode.**
+Verdict: **the portable core builds and its 320 tests pass on Windows (the SSH tests that need a CSPRNG skip, because swift-nio-ssh has none there); the iOS app builds with Xcode 27.2 and runs in the iOS 27.2 simulator on five screen sizes (see §12 and §13). It has not been installed on a physical device, and this host (Windows, no Xcode) cannot build it at all.**
 
 ---
 
@@ -166,7 +166,7 @@ All five are covered by regression tests so they cannot come back silently.
 | --- | --- |
 | Test functions | 200 (159 core + 26 remote-backend + 15 shell-enhancement tests) |
 | Result | **200 passed, 0 failed** |
-| Files under test | 77 Swift files (core, CLI, app, tests), 16,589 lines |
+| Files under test | 88 Swift files (core, CLI, app, tests), 19,094 lines |
 | Commands implemented | 66 (62 in `Commands/` + 4 job-control commands in `Shell/JobControl.swift`) |
 | Structure checker | 56 files checked, 0 problems |
 
@@ -276,15 +276,16 @@ correctly, and the five bugs this pass found are fixed and pinned by tests.
 The credential path is sound by construction (secrets only by Keychain
 reference, and redacted from the transcript before it is written).
 
-The **application** is unverified. It has never been compiled, never been
-launched, and never been looked at in a simulator. Calling it release-ready
-would be false. What stands between the current state and a shippable build is
-one Mac with Xcode, `xcodegen generate`, and the QA pass in §6 that this host
-cannot do.
+The **application** is partially verified: it compiles with Xcode 27.2 and was
+launched in the iOS 27.2 simulator on five screen sizes (§12, §13). What is
+still unverified is everything that needs a physical device or a signed build:
+Keychain access, backgrounding and restore, import/export pickers, rotation,
+Dynamic Type, accessibility, the Live Activity, and the widget outside the
+simulator. Calling it release-ready would still be false.
 
 ## 9. Remaining work, in priority order
 
-1. On a Mac, generate the Xcode project and build/test the iOS app with Xcode 16. The Windows host cannot type-check UIKit/SwiftTerm or WasmKit against the iOS SDK.
+1. ~~On a Mac, generate the Xcode project and build/test the iOS app with Xcode.~~ **Done** with Xcode 27.2 (§12); the Windows host still cannot type-check UIKit/SwiftTerm or WasmKit against the iOS SDK.
 2. Exercise SSH against a real server and WASI against a real module on a simulator/device. Windows only verified the portable core and mock SSH transport.
 3. For an IPA, configure Apple signing credentials and produce a device archive on macOS. This repository does not yet have a validated signed build.
 4. ~~Add SSH public-key authentication and interactive PTY sessions~~ **Done** (see §10). Agent authentication, SFTP and port forwarding remain.

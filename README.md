@@ -7,7 +7,7 @@ inspired by Termux.
 trademark claim, and this project is not affiliated with or endorsed by the
 Termux project.
 
-Status: **the portable engine is implemented and tested, SSH (exec and interactive PTY), SwiftTerm and WASI are integrated, and the iOS app target builds with Xcode** (`** BUILD SUCCEEDED **` on an Apple-silicon Mac with Xcode 27.2). It has not yet run on a simulator or a device: that machine has no simulator runtime. See [Verification](#verification) for exactly what was and was not executed.
+Status: **the portable engine is implemented and tested, SSH (exec and interactive PTY), SwiftTerm and WASI are integrated, and the iOS app target builds and runs in the simulator** (`** BUILD SUCCEEDED **` with Xcode 27.2 on an Apple-silicon Mac, then launched in the iOS 27.2 simulator on five screen sizes). It has not run on a physical device. See [Verification](#verification) for exactly what was and was not executed.
 
 ---
 
@@ -207,10 +207,10 @@ swift run termux-shell -c "printf 'b\na\n' > f | cat f | sort"
 ```
 
 Measured on the development host (Windows 11, Swift 6.4.3, MSVC 14.44):
-**258 tests, 0 failures**, 77 Swift files, 16,589 lines. Six SSH tests are
-skipped on Windows: swift-nio-ssh's CSPRNG only supports Darwin, Linux and
-Android, so the SSH stack traps at startup there. All 258 pass on macOS, where
-they were run on a real Mac.
+**320 tests, 0 failures**, 88 Swift files, 19,094 lines. The SSH tests that need
+a CSPRNG are skipped on Windows: swift-nio-ssh's CSPRNG only supports Darwin,
+Linux and Android, so the SSH stack traps at startup there. They run on macOS
+and Linux, where the same suite was run on a real Mac.
 
 On Windows, Swift needs the MSVC environment and `SDKROOT` set, which is what
 `scripts/build-windows.cmd` does; without them `swift build` fails at manifest
@@ -254,20 +254,25 @@ built it must say so.
 
 **Executed and observed:**
 
-- 258 unit and end-to-end tests on Windows, 0 failures, with 6 SSH tests
-  skipped: swift-nio-ssh has no CSPRNG for Windows, so the SSH stack cannot
-  start there. The suite covers the core, shell, profiles, screen, remote
-  backend, shell enhancements, control flow, deep links, `apt` and SSH keys.
+- 320 unit and end-to-end tests on Windows, 0 failures, with the SSH tests
+  that need a CSPRNG skipped: swift-nio-ssh has none on Windows, so the SSH
+  stack cannot start there. The suite covers the core, shell (including
+  parameter expansion, pathname expansion and here-documents), profiles,
+  screen, remote backend, shell enhancements, control flow, deep links, `apt`,
+  SSH keys, `known_hosts` and the utility commands.
 - A scripted journey through the real CLI covering navigation, file operations,
   pipelines, redirections, environment, aliases, history and `exit`.
-- A structure checker over all 77 Swift files: no `fork`, no `posix_spawn`, no
+- A structure checker over all 88 Swift files: no `fork`, no `posix_spawn`, no
   literal credential, every skill file well formed.
+- The app itself, in the iOS 27.2 simulator on an iPhone SE, an iPhone 13 mini,
+  an iPhone 14, an iPhone 18 Pro and an iPad mini: every tab drawn on every
+  size, and the screenshots in `Docs/screens/` come from those runs.
 
 **Not executed:**
 
-- Running the app: it builds with Xcode, but the Mac that built it has no
-  simulator runtime, so it was never launched. Navigation, keyboard behaviour,
-  backgrounding and restore, Keychain access, import and export pickers,
+- Running the app on a physical device, and installing a signed build there.
+  The IPA is unsigned (there is no signing team on the build machine).
+  Keychain access, backgrounding and restore, import and export pickers,
   light/dark, rotation, Dynamic Type and accessibility are unverified.
 - A Live Activity on a real device (it needs the widget extension installed).
 - Real API calls to any agent gateway.
@@ -359,7 +364,7 @@ no Termux source is included, so no Termux copyright notice is reproduced.
 | 1 | Research, licence audit, architecture | done |
 | 2 | Portable core: tokenizer, parser, control flow, interpreter, VFS, 86 commands | done, tested |
 | 3 | Profile system: model, validation, import/export, launcher | done, tested |
-| 4 | SwiftUI app: five tabs, terminal, file manager, editor, widget extension | builds with Xcode; not yet run on a simulator or device |
+| 4 | SwiftUI app: five tabs, terminal, file manager, editor, widget extension | builds with Xcode and runs in the simulator on five screen sizes; not yet on a device |
 | 5 | SwiftTerm rendering and keyboard input | implemented; the local shell stays line-oriented (no PTY exists on iOS), an SSH session gets a real remote PTY |
 | 6 | WasmKit WASI backend | implemented for Apple platforms and compiled in the iOS build; needs device verification |
 | 7 | SSH via swift-nio-ssh | password + public key + pinned host key; exec and interactive PTY sessions implemented. Agent auth, SFTP and port forwarding remain |
